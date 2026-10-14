@@ -22,13 +22,20 @@ def main():
     parser.add_argument('--pressure', type=int, default=50)
     parser.add_argument('--cpuset', default=None)
     parser.add_argument('--topology', choices=('3n1s', '2n1s'), default='3n1s')
+    parser.add_argument('--output-root', type=Path,
+                        default=Path('/workspace/ru-combine-validation'))
+    parser.add_argument('--clear-profile', choices=('ack', 'lossless-oneway'))
     args = parser.parse_args()
+    if not args.output_root.is_absolute():
+        parser.error('--output-root must be absolute')
     reference = Path('/campaign/results/3n1s/tc230/p50/ubcc/requested.json')
     env = json.loads(reference.read_text())['env']
     name = f'{args.profile}-flag{args.flag}-tc{args.tc}-p{args.pressure}'
     if args.topology != '3n1s':
         name += '-' + args.topology
-    output = Path('/workspace/ru-combine-validation') / name
+    if args.clear_profile:
+        name += '-' + args.clear_profile
+    output = args.output_root / name
     output.mkdir(parents=True, exist_ok=False)
     run_id = 'rucomb_' + hashlib.sha256(name.encode()).hexdigest()[:12]
     env.update(UBCC_RU_COMBINE=args.flag, E2E_RUN_ID=run_id,
@@ -42,6 +49,8 @@ def main():
         env['EP_DOCKER_CPUSET'] = args.cpuset
     if args.topology == '2n1s':
         env['HA_EXACT_BYTES'] = '134217728'
+    if args.clear_profile:
+        env['OURCC_CLEAR_PROFILE'] = args.clear_profile
     command = ['taskset', '-c', env['EP_DOCKER_CPUSET'], 'bash',
                '/workspace/tests/e2e/run_multi.sh', '--' + args.topology, str(args.tc)]
     (output / 'requested.json').write_text(json.dumps(
