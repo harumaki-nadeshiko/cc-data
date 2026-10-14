@@ -19,6 +19,16 @@ namespace glob
 namespace
 {
 
+bool
+ruCombineEnabled()
+{
+    static const bool enabled = [] {
+        const char *value = std::getenv("UBCC_RU_COMBINE");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    return enabled;
+}
+
 void
 appendTmpLog(const char *file, const char *fmt, ...)
 {
@@ -1994,7 +2004,13 @@ UBCCController::processOuterRequest(
                 // handle it via the EP-RNF upgrade handshake.
                 bool isExistingSharer = (requesterNode >= 0) &&
                     (entry.sharersMask & (1ULL << requesterNode));
-                if (isExistingSharer) {
+                // Optional data-bearing RU: an existing global sharer can
+                // have lost every local data copy. Use the same invalidate ->
+                // GRANT_HANDSHAKE/Clear path as a new reader, excluding itself
+                // from the fanout. Keep reqType and ResidentOpKind::Read intact
+                // so queued/replayed requests retain the ordinary RU identity.
+                // Permission-only UpgradeReq remains on UPGRADE_PENDING.
+                if (isExistingSharer && !ruCombineEnabled()) {
                     framework::LogInfo("UBCC","[UBCC-SHARER-UPGRADE] pa=0x{:x} requester={} "
                            "is existing sharer — deferring to UPGRADE_PENDING",
                            line_pa, requesterNode);
