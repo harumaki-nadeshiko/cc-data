@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/ut-datasys/tigon.git",
+  "commit": "ccd567a50116b7bada06df71a3bf0a07c424572e",
+  "license": "Apache-2.0",
+  "mode": "Tigon-HWDSM",
+  "upstream_protocol": "TwoPLPasha",
+  "image": "ubcc-dev:ubuntu20.04",
+  "image_id": "sha256:d16aec7a25204218bf21103e6daaf0032db62e37e5fe1c504df66b236ee46ea6"
+}

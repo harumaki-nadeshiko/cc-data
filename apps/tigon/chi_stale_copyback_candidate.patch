@@ -1,0 +1,19 @@
+--- a/src/mem/ruby/protocol/chi/CHI-cache-actions.sm
++++ b/src/mem/ruby/protocol/chi/CHI-cache-actions.sm
+@@ -3366,6 +3366,15 @@
+     // advertised ownership. This covers EP-RNF upgrade-abandon (Comp_UC) and
+     // stale copyback (CompDBIDResp); both must stop publishing valid old data.
+     if (in_msg.stale) {
++      // A snoop may have already downgraded this pending copyback to SC.
++      // The downstream still records this clean sharer and expects SC, not I.
++      // Retain ONLY clean shared data; never retain stale unique/dirty data.
++      bool retain_clean_shared :=
++          (in_msg.type == CHIResponseType:CompDBIDResp) &&
++          tbe.dataValid && (tbe.dataUnique == false) &&
++          (tbe.dataDirty == false);
+       tbe.is_stale := true;
+-      tbe.dataValid := false;
++      if (retain_clean_shared == false) {
++        tbe.dataValid := false;
++      }
+       if (in_msg.type == CHIResponseType:CompDBIDResp) {

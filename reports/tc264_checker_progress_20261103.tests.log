@@ -1,0 +1,178 @@
+test_campaign_safe_stop_terminates_no_progress_checker (test_checker_progress.CheckerProgressTests) ... ok
+test_campaign_safe_stop_waits_for_live_checker (test_checker_progress.CheckerProgressTests) ... ok
+test_decode_has_separate_finite_inactivity_budget (test_checker_progress.CheckerProgressTests) ... ok
+test_external_term_is_not_a_crash (test_checker_progress.CheckerProgressTests) ... ok
+test_frontend_proc_polling_cannot_hide_stalled_native (test_checker_progress.CheckerProgressTests) ... ok
+test_frontend_reports_external_termination_and_rejects_old_result (test_checker_progress.CheckerProgressTests) ... ok
+test_real_io_renews_stale_receipt_but_sleep_does_not (test_checker_progress.CheckerProgressTests) ... ok
+test_slow_initial_read_renews_both_progress_paths_before_events (test_checker_progress.CheckerProgressTests) ... ok
+test_supervisor_terminates_genuine_no_io_checker (test_checker_progress.CheckerProgressTests) ... ok
+test_supervisor_waits_for_working_checker_on_campaign_stop (test_checker_progress.CheckerProgressTests) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 10.673s
+
+OK
+test_chunked_members_exact_set_and_unordered_fallback (test_streaming_order.StreamingTests) ... ok
+test_equivalence_golden_and_mutations (test_streaming_order.StreamingTests) ... EQUIVALENCE [{"scope": false, "mutation": "golden", "full": "PASS", "streaming": "PASS"}, {"scope": false, "mutation": "proof", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "accesses", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "pending", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "late-child", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "missing-return", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "same-time", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "duplicate-child", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "elided", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "domain", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "cut", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "targets", "full": "FAIL", "streaming": "FAIL"}, {"scope": false, "mutation": "retire", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "golden", "full": "PASS", "streaming": "PASS"}, {"scope": true, "mutation": "proof", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "accesses", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "pending", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "late-child", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "missing-return", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "same-time", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "duplicate-child", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "elided", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "domain", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "cut", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "targets", "full": "FAIL", "streaming": "FAIL"}, {"scope": true, "mutation": "retire", "full": "FAIL", "streaming": "FAIL"}]
+ok
+test_existing_fence_contract_cases_match_full (test_streaming_order.StreamingTests) ... ok
+test_large_authoritative_active_window_spills_and_continues (test_streaming_order.StreamingTests) ... ACTIVE_WINDOW_RSS {"verdict": "PASS", "message": "", "elapsed_s": 5.23764, "vm_hwm_kib": 25324, "decoded_bytes": 80162492, "parsed_physical_lines": 450051, "archives_verified": true, "events": 450051, "fences": 3, "members": 24, "spill_writes": 150044}
+ok
+test_large_compressed_input_with_explicit_rss_cap (test_streaming_order.StreamingTests) ... BOUNDED_RSS {"verdict": "PASS", "message": "", "elapsed_s": 0.897942, "vm_hwm_kib": 68332, "decoded_bytes": 1337614492, "parsed_physical_lines": 1280051, "archives_verified": true, "events": 51, "fences": 3, "members": 24, "spill_writes": 24}
+ok
+test_many_concurrent_fences_spill_before_missing_return (test_streaming_order.StreamingTests) ... ok
+test_public_frontend_preserves_metadata_and_exit_checks (test_streaming_order.StreamingTests) ... ok
+test_public_verify_cli_stream_and_reference_match (test_streaming_order.StreamingTests) ... ok
+test_truncated_zstd_is_tooling_not_pass (test_streaming_order.StreamingTests) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 10.580s
+
+OK
+test_closed_missing_return_is_determinate (test_closed_evidence.ClosedTests) ... ok
+test_csr_never_executes_sql (test_closed_evidence.ClosedTests) ... ok
+test_dag_cycle_exact_path_and_acyclic (test_closed_evidence.ClosedTests) ... ok
+test_disk_admission_retired_directory_race (test_closed_evidence.ClosedTests) ... ok
+test_fence_full_streaming_equivalence (test_closed_evidence.ClosedTests) ... ok
+test_fences_use_constant_number_of_sql_cursors (test_closed_evidence.ClosedTests) ... ok
+test_large_gzip_under_hard_memory_cap (test_closed_evidence.ClosedTests) ... BOUNDED_MEMORY {"records": 500000, "dag_vertices": 100000, "packed_records": 500000, "max_as_mib": 192, "peak_rss_kib": 59340}
+ok
+test_legacy_checker_budget_ignored (test_closed_evidence.ClosedTests) ... ok
+test_numeric_json_array_does_not_override_manifest_tag (test_closed_evidence.ClosedTests) ... ok
+test_packed_events_preserve_all_fields_and_missing_values (test_closed_evidence.ClosedTests) ... ok
+test_sqlite_sort_has_actual_work_progress (test_closed_evidence.ClosedTests) ... ok
+test_store_queue_relay_streaming_full_equivalence (test_closed_evidence.ClosedTests) ... ok
+test_tmpfs_spill_is_rejected (test_closed_evidence.ClosedTests) ... ok
+test_tooling_oserror_not_dut_fail (test_closed_evidence.ClosedTests) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 24.286s
+
+OK
+test_all_o3_zero_switch_actual_endpoints_are_legal (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_context_switch_preserves_independent_b_reservation (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_drain_begin_may_follow_real_suspend_clear (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_duplicate_fence_response_must_not_retire_twice (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_duplicate_monitor_release_ack_is_idempotent (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_fence_actual_cut_and_child_closure (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_fence_snapshot_cannot_omit_cut_or_children_or_extend_to_postcut (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_ish_single_socket_cut_keeps_two_local_store_lines (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_legacy_monitor_drain_keeps_full_cpu_lifecycle (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_lifecycle_controls_required_and_pair_forbidden (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_migration_allows_only_one_canonical_forward_transfer (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_migration_old_sc_retains_source_identity_and_executes_at_destination (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_migration_rejects_fabricated_early_transfer_and_incomplete_drain (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_migration_rejects_missing_transfer_drain_resume_or_execution_proof (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_migration_rejects_relabelled_old_sc_or_fresh_source_endpoint (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_monitor_drain_requires_release_ack_before_resume (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_monitor_missing_release_generation_or_fresh_pair_is_negative (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_pending_ll_late_return_cannot_install_old_monitor (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_queue_retry_stable_identity_and_exactly_once_terminal (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_relay_requires_all_stages_and_actual_reads_from (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_scope_reference_node_socket_mapping_is_explicit (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_scope_snapshot_does_not_widen_split_ish (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_scope_unrelated_traffic_and_postcut_are_not_waited_on (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_single_model_rejects_label_mismatch_switch_takeover_or_missing_endpoint (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_store_observation_reversal_is_not_hidden_by_final_value (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_wide_ish_scope_explicitly_covers_both_nodes (test_memory_order_verify.CausalEvidenceTests) ... ok
+test_all_four_allowed_weak_focuses_are_positive (test_memory_order_verify.LitmusTests) ... ok
+test_all_ordered_variants_forbid_focus_and_allow_other_values (test_memory_order_verify.LitmusTests) ... ok
+test_allowed_focus_need_not_appear (test_memory_order_verify.LitmusTests) ... ok
+test_duplicate_iteration_and_out_of_range_values_are_negative (test_memory_order_verify.LitmusTests) ... ok
+test_full_herd_states_are_parsed_not_just_focus_verdict (test_memory_order_verify.LitmusTests) ... ok
+test_herd_scope_assumption_is_only_accepted_for_full_domain_ish (test_memory_order_verify.LitmusTests) ... ok
+test_iriw_four_physical_socket_roles (test_memory_order_verify.LitmusTests) ... ok
+test_missing_round_role_terminal_and_endpoint_are_negative (test_memory_order_verify.LitmusTests) ... ok
+test_model_receipt_is_required_by_default (test_memory_order_verify.LitmusTests) ... ok
+test_requester_pending_grant_not_hidden_by_zero_homes (test_memory_order_verify.LitmusTests) ... ok
+test_split_ish_preserves_cross_node_weak_outcomes (test_memory_order_verify.LitmusTests) ... ok
+
+----------------------------------------------------------------------
+Ran 37 tests in 0.461s
+
+OK
+test_artifact_guard_rejects_binary_changes (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_blocked_and_failed_hash_cannot_be_green (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_disk_admission_pauses (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_disk_guard_stops_active_exact_process (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_dynamic_cluster_unlock_before_unrelated_slow_short_finishes (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_exact_558_configurations_and_3396_runs (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_failed_cluster_never_launches_formal_and_other_cluster_continues (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_feature_cluster_all_short_and_regression_gate (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_four_real_roles_and_all_endpoint_manifest (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_frozen_deadline_formula_not_tick_progress (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_identity_and_session_stable_but_all_semantic_changes_invalidate (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_litmus_distribution_keeps_allowed_weak_observations (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_lpt_backfill_and_both_budgets_with_jobs_cap (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_model_build_gate_uses_official_helper_and_honest_failure (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_regression_budget_scales_work_units (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_regression_is_exact_old48_without_full_m1_m2_expansion (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_resume_requires_every_identity_and_carries_durable_pass (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_runtime_env_has_ordinary_contract_and_ignores_ambient_flags (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_runtime_mapping_matches_canonical_workload_integration (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_shards_are_stable_mixed_topology_labels_not_separate_pools (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_sigkill_teardown_is_polled_before_claiming_survivors (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_single_epoch_build_lists_all_topos_runtime_workloads_and_old255 (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_single_model_regression_is_exact_90_without_full_sweep (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_started_deadline_never_renews (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_tc246_budget_counts_guard_and_token_primitives (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_timeout_env_equals_frozen_manifest (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+test_variants_scopes_and_monitor_not_extra_entry_dimension (test_phase1_wrapup_matrix.Phase1MatrixTest) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 2.840s
+
+OK
+test_budgets_and_original_failure_before_cleanup (test_liveness_loggrowth.ResourceTests) ... ok
+test_lossless_stream_and_incomplete_footer (test_liveness_loggrowth.ResourceTests) ... ok
+test_supervisor_adopts_grandchild_and_preserves_bystander (test_liveness_loggrowth.ResourceTests) ... ok
+test_trace_accepts_one_shot_stream_without_raw_copies (test_liveness_loggrowth.ResourceTests) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 5.835s
+
+OK
+test_adaptive_budget_tracks_real_retirements_not_ticks (test_compact_evidence.CompactTests) ... ok
+test_archive_integrity_failure_keeps_original (test_compact_evidence.CompactTests) ... ok
+test_contract_events_are_kept_by_every_consumer_filter (test_compact_evidence.CompactTests) ... ok
+test_disk_trace_expands_dictionary (test_compact_evidence.CompactTests) ... ok
+test_frozen_contract_golden_record_by_record_and_all_conclusions (test_compact_evidence.CompactTests) ... ok
+test_frozen_model_receipt_sidecars_are_portable_and_hash_clean (test_compact_evidence.CompactTests) ... ok
+test_no_old_byte_quota_and_disk_reserve_is_resource (test_compact_evidence.CompactTests) ... ok
+test_old_new_fields_and_exact_fence_verdict_equivalent (test_compact_evidence.CompactTests) ... ok
+test_order_store_producer_is_unfiltered_and_complete (test_compact_evidence.CompactTests) ... ok
+test_producer_keeps_prearm_same_generation_causal_closure (test_compact_evidence.CompactTests) ... ok
+test_strict_pass_keeps_only_summary_verdict_and_nonpass_archives_oev (test_compact_evidence.CompactTests) ... ok
+test_unknown_rebound_and_conflicting_alias_fail_closed (test_compact_evidence.CompactTests) ... ok
+test_watchdog_old_compact_pending_and_terminal_equal (test_compact_evidence.CompactTests) ... ok
+test_zstd_roundtrip_incomplete_and_archive_preserves_verdict (test_compact_evidence.CompactTests) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.476s
+
+OK
+test_ack_all_capacity_stages_and_strict_negatives (test_remaining_design.RemainingDesignTests) ... ok
+test_ack_emitter_has_full_queue_and_wire_identity (test_remaining_design.RemainingDesignTests) ... ok
+test_actual_async_cleanup_is_only_registered_and_tuple_owned (test_remaining_design.RemainingDesignTests) ... ok
+test_clear_full_tuple_and_disabled_gate (test_remaining_design.RemainingDesignTests) ... ok
+test_index_vm_receipts_and_unified_scratch (test_remaining_design.RemainingDesignTests) ... ok
+test_reader_high_compression_fairness_closed_eof_and_truncation (test_remaining_design.RemainingDesignTests) ... ok
+test_real_payload_receive_and_transport_fault_not_callback_counter (test_remaining_design.RemainingDesignTests) ... ok
+test_resume_requires_strict_receipts_and_keeps_historical_identity (test_remaining_design.RemainingDesignTests) ... ok
+test_retired_directory_only_enoent_is_tolerated (test_remaining_design.RemainingDesignTests) ... ok
+test_simulation_floors_separate_from_stall_and_checker (test_remaining_design.RemainingDesignTests) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 8.927s
+
+OK
+test_complete_sample_contracts (test_ha_full.HAFullTest) ... ok
+test_exact_scope_and_lifecycle (test_ha_full.HAFullTest) ... ok
+test_ha_environment_and_test_only_gate (test_ha_full.HAFullTest) ... ok
+test_permission_retry_uses_immutable_upload (test_ha_full.HAFullTest) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.535s
+
+OK

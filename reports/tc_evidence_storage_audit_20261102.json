@@ -1,0 +1,8 @@
+{
+  "status": "PASS",
+  "files": 1292,
+  "allocated_raw_bytes": 37852315648,
+  "allocated_archive_and_receipt_bytes": 13786025984,
+  "allocated_freed_bytes": 24066289664,
+  "lossless_verified": true
+}

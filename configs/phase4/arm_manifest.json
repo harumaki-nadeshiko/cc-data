@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "scope": "functional YCSB bring-up; not formal ROI/QPS or P4 acceptance",
+  "provenance": {
+    "arm_env": "scripts/run_se_atomic_matrix.py:270-274",
+    "directory_and_batch": "tests/e2e/run_multi.sh:571-574 (R2, not TC134's batch=0 special case)",
+    "directory_budget": "configs/tc98_tc134_process_contracts.json:11-31,51-61",
+    "ha_limits": "tests/e2e/run_multi.sh:242-243,343-347,1414-1416",
+    "ha_effective_directory": "modules/ubiomodule/ubio_main.cc:4583-4587; confirmed PROCESS-MANIFEST from remote smoke",
+    "fence_llsc": "apps/tigon/run_sim.py:62-65",
+    "network": "apps/tigon/run_sim.py:73-74; configs/tc98_tc134_process_contracts.json:25-31",
+    "storage": "apps/phase3/PersistentDevice.hh:32-34,47-58"
+  },
+  "authorized_arm_fields": ["EP_HA_PROFILE", "UBCC_POLICY", "UBCC_BATCH_RS", "EP_SILENT_UPGRADE", "EP_DIRECT_FWD", "EP_ORDER_DOMAIN", "M1_LLSC_MODE", "OURCC_CLEAR_PROFILE", "bloom_bytes", "schema", "home_controller", "ha_exact_bytes", "ha_max_active", "ha_max_queue"],
+  "common_env": {
+    "DSM_SEGMENT_BYTES": "134217728",
+    "EP_SE_PRIMITIVES": "1",
+    "EP_OUTER_ORDER": "1",
+    "EP_ORDER_DOMAIN": "wide-ISH",
+    "M1_LLSC_MODE": "token",
+    "EP_DIRECT_FWD": "0",
+    "OURCC_CLEAR_PROFILE": "ack",
+    "EP_SYNC_INTERVAL_PS": "2500",
+    "EP_LINK_LATENCY_PS": "2500",
+    "EP_PORT_HWM": "8192",
+    "EP_NSIM_MAX_PENDING": "65536",
+    "EP_TRACE_PERF": "sample",
+    "EP_TRACE_PERF_MAX": "2000",
+    "TIGON_DSM_SOCKETS": "1",
+    "TIGON_DRAIN": "1"
+  },
+  "common_ubio": {"sram_bytes": 524288, "ways": 0, "set_bits": 0, "pa_bits": 43, "sharers_bits": 8, "epoch_bits": 24, "metadata_dram_bytes": 134217728, "dram_delay_ps": 0, "dsm_data_delay_ps": 68000},
+  "arms": {
+    "vanilla": {"env": {"EP_HA_PROFILE": "ubcc", "UBCC_POLICY": "naive", "UBCC_BATCH_RS": "0", "EP_SILENT_UPGRADE": "0"}, "bloom_bytes": 0, "schema": "h64", "home_controller": "ubcc"},
+    "optimized": {"env": {"EP_HA_PROFILE": "ubcc", "UBCC_POLICY": "spill", "UBCC_BATCH_RS": "1", "EP_SILENT_UPGRADE": "1"}, "bloom_bytes": 61440, "schema": "h64", "home_controller": "ubcc"},
+    "ha-vi": {"env": {"EP_HA_PROFILE": "ha-vi", "UBCC_POLICY": "spill", "UBCC_BATCH_RS": "1", "EP_SILENT_UPGRADE": "1"}, "bloom_bytes": 61440, "schema": "h64", "home_controller": "ha-vi", "ha_exact_bytes": "min(134217728, (524288*8//nodes)*64)", "ha_max_active": 256, "ha_max_queue": 32}
+  },
+  "effective_home_receipts": {"vanilla": {"overflow_policy": "naive", "schema": "h64"}, "optimized": {"overflow_policy": "spill", "schema": "h64"}, "ha-vi": {"overflow_policy": "naive", "schema": "Disabled"}},
+  "workload": {"name": "ycsb", "query": "rmw", "keys_per_partition": 16, "read_write_ratio": 50, "cross_ratio": 0, "transactions_per_worker": 2, "workers_per_node": 1, "seed": 901, "note": "cross=0 first baseline; shared control ring still crosses nodes. No distributed-transaction coverage claim."},
+  "network_latency_ps": 410000,
+  "storage": {"rate_bytes_per_second": 380000000, "flush_ps": 100000000, "depth": 64, "sector_bytes": 512},
+  "missing_acceptance_evidence": ["independent YCSB full-value oracle", "application message send/delivery/response identity in global sim ticks", "independent network/storage calibration within 10%"]
+}

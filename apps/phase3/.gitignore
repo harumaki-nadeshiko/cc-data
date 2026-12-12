@@ -1,0 +1,14 @@
+__pycache__/
+evidence/microbench
+evidence/networksim
+evidence/peer
+evidence/se_probe
+evidence/se/config.ini
+evidence/se/config.json
+evidence/se/stats.txt
+evidence/se/*.bin
+evidence/se/durable.json
+evidence/candidate.json
+evidence/ipc-?n-?.log
+core
+transparent/

@@ -1,0 +1,88 @@
+item_id	status	reason
+short-tc260-dsb-sy-split-ISH-ordinary-8n1s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-osh-split-ISH-ordinary-8n1s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-osh-split-ISH-ordinary-8n1s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-osh-split-ISH-ordinary-8n1s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-sy-split-ISH-ordinary-8n1s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-osh-split-ISH-ordinary-8n1s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-osh-split-ISH-ordinary-2n1s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-sy-split-ISH-ordinary-8n1s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-sy-split-ISH-ordinary-2n2s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-sy-split-ISH-ordinary-8n1s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-sy-split-ISH-ordinary-2n2s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-sy-split-ISH-ordinary-2n2s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-osh-split-ISH-ordinary-2n2s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-sy-split-ISH-ordinary-2n2s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-osh-split-ISH-ordinary-2n2s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-osh-split-ISH-ordinary-2n2s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-osh-split-ISH-ordinary-2n1s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-osh-split-ISH-ordinary-2n2s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-sy-split-ISH-ordinary-2n1s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-sy-split-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc260-dmb-osh-split-ISH-ordinary-2n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc260-dsb-sy-split-ISH-ordinary-2n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc260-dmb-osh-split-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc260-dsb-sy-split-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-data-reorder-split-ISH-ordinary-2n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-ack-loss-split-ISH-ordinary-2n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-ack-loss-split-ISH-ordinary-8n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-ack-loss-split-ISH-ordinary-2n1s-optimized-s101	FAIL	strict verifier MISMATCH: 'socket': ACK_DROP/ACK_DUPLICATE/LATE_CLEAR records omit socket; capacity-2/default also have ackLost=0,ackDuplicated=0,lateClearTicks=0 because fault binding exists only at sendClearReq, not silent cached-store stages
+short-tc262-ack-loss-split-ISH-ordinary-8n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-data-reorder-split-ISH-ordinary-2n2s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-ack-loss-split-ISH-ordinary-2n2s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-ack-loss-split-ISH-ordinary-2n2s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-data-reorder-split-ISH-ordinary-2n2s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-data-reorder-split-ISH-ordinary-8n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-data-reorder-split-ISH-ordinary-8n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc260-dmb-ish-split-ISH-ordinary-2n2s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-ish-split-ISH-ordinary-2n2s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-ish-split-ISH-ordinary-2n2s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-ish-split-ISH-ordinary-2n2s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc263-acquire-rmw-relay-split-ISH-ordinary-8n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc263-acquire-rmw-relay-split-ISH-ordinary-8n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc259-dmb-sy-split-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc260-dmb-ish-split-ISH-ordinary-2n1s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-ish-split-ISH-ordinary-8n1s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-ish-split-ISH-ordinary-2n1s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dmb-ish-split-ISH-ordinary-8n1s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-ish-split-ISH-ordinary-8n1s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-ish-split-ISH-ordinary-2n1s-vanilla-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc260-dsb-ish-split-ISH-ordinary-2n1s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc264-wide-ISH-wide-ISH-ordinary-2n2s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc264-split-ISH-split-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc260-dsb-ish-split-ISH-ordinary-8n1s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+short-tc264-wide-ISH-wide-ISH-ordinary-8n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc264-wide-ISH-wide-ISH-ordinary-2n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc264-split-ISH-split-ISH-ordinary-8n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc264-split-ISH-split-ISH-ordinary-2n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc264-wide-ISH-wide-ISH-ordinary-2n2s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc264-split-ISH-split-ISH-ordinary-2n2s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc257-dmb-ish-split-ISH-ordinary-2n2s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc264-split-ISH-split-ISH-ordinary-2n2s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc264-wide-ISH-wide-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc264-split-ISH-split-ISH-ordinary-8n1s-vanilla-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc264-wide-ISH-wide-ISH-ordinary-8n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-queue-capacity-split-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-queue-capacity-split-ISH-ordinary-8n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc262-queue-capacity-split-ISH-ordinary-2n2s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc263-acquire-rmw-relay-split-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc263-acquire-rmw-relay-split-ISH-ordinary-2n2s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+regression-regression-2n1s-tc241-vanilla-llsc-s101-t1	NOT_RUN	not admitted after genuine FAIL gate
+regression-regression-2n1s-tc241-optimized-llsc-s101-t1	NOT_RUN	not admitted after genuine FAIL gate
+regression-regression-2n1s-tc242-vanilla-llsc-s101-t1	NOT_RUN	not admitted after genuine FAIL gate
+regression-regression-2n1s-tc242-optimized-llsc-s101-t1	NOT_RUN	not admitted after genuine FAIL gate
+regression-regression-2n1s-tc249-vanilla-llsc-token-s101-t1	NOT_RUN	not admitted after genuine FAIL gate
+regression-regression-2n1s-tc249-optimized-llsc-token-s101-t1	NOT_RUN	not admitted after genuine FAIL gate
+regression-regression-2n1s-tc253-vanilla-llsc-legacy-s101-t1	NOT_RUN	not admitted after genuine FAIL gate
+regression-regression-2n1s-tc253-optimized-llsc-legacy-s101-t1	NOT_RUN	not admitted after genuine FAIL gate
+short-tc256-relaxed-split-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc256-dmb-osh-split-ISH-ordinary-8n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc256-dsb-ish-split-ISH-ordinary-2n2s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc257-relaxed-split-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc257-dmb-osh-split-ISH-ordinary-8n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc257-dsb-ish-split-ISH-ordinary-2n2s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc259-relaxed-split-ISH-ordinary-2n1s-optimized-s101	NOT_RUN	not admitted after genuine FAIL gate
+short-tc259-dsb-ish-split-ISH-ordinary-2n2s-optimized-s101	STOPPED	stopped at genuine FAIL gate; no strict verdict
+negative-tc250-token	NOT_RUN	not admitted after genuine FAIL gate
+negative-tc251-token	NOT_RUN	not admitted after genuine FAIL gate
+negative-tc252-token	NOT_RUN	not admitted after genuine FAIL gate

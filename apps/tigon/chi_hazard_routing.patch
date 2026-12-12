@@ -1,0 +1,47 @@
+--- a/src/mem/ruby/protocol/chi/CHI-cache-ports.sm
++++ b/src/mem/ruby/protocol/chi/CHI-cache-ports.sm
+@@ -90,8 +90,19 @@
+         // UBCC invalidate-first: during a control hazard the demand TBE (not
+         // the control) owns all non-CompAck responses, so late demand data is
+         // buffered instead of being misrouted to the control.
++        bool p6_snoop_response :=
++            in_msg.type == CHIResponseType:SnpResp_I ||
++            in_msg.type == CHIResponseType:SnpResp_SC ||
++            in_msg.type == CHIResponseType:SnpResp_I_Fwded_UC ||
++            in_msg.type == CHIResponseType:SnpResp_I_Fwded_UD_PD ||
++            in_msg.type == CHIResponseType:SnpResp_SC_Fwded_SC ||
++            in_msg.type == CHIResponseType:SnpResp_SC_Fwded_SD_PD ||
++            in_msg.type == CHIResponseType:SnpResp_UC_Fwded_I ||
++            in_msg.type == CHIResponseType:SnpResp_UD_Fwded_I ||
++            in_msg.type == CHIResponseType:SnpResp_SC_Fwded_I ||
++            in_msg.type == CHIResponseType:SnpResp_SD_Fwded_I;
+         if (is_valid(tbe) && tbe.is_snp_tbe && tbe.is_req_hazard &&
+-            in_msg.type != CHIResponseType:CompAck) {
++            in_msg.type != CHIResponseType:CompAck && !p6_snoop_response) {
+           tbe := getHazardTBE(tbe);
+           // Late demand response while frozen ⇒ pre-grant; force a re-drive.
+           tbe.ubccDemandRedrive := true;
+@@ -125,7 +136,22 @@
+       TBE dtbe := getCurrentActiveTBE(in_msg.addr);
+       // UBCC invalidate-first: route late demand data to the demand TBE
+       // (buffered while frozen) during a control hazard.
+-      if (is_valid(dtbe) && dtbe.is_snp_tbe && dtbe.is_req_hazard) {
++      bool p6_snoop_data :=
++          in_msg.type == CHIDataType:SnpRespData_I ||
++          in_msg.type == CHIDataType:SnpRespData_I_PD ||
++          in_msg.type == CHIDataType:SnpRespData_SC ||
++          in_msg.type == CHIDataType:SnpRespData_SC_PD ||
++          in_msg.type == CHIDataType:SnpRespData_SD ||
++          in_msg.type == CHIDataType:SnpRespData_UC ||
++          in_msg.type == CHIDataType:SnpRespData_UD ||
++          in_msg.type == CHIDataType:SnpRespData_SC_Fwded_SC ||
++          in_msg.type == CHIDataType:SnpRespData_SC_Fwded_SD_PD ||
++          in_msg.type == CHIDataType:SnpRespData_SC_PD_Fwded_SC ||
++          in_msg.type == CHIDataType:SnpRespData_SD_Fwded_SC ||
++          in_msg.type == CHIDataType:SnpRespData_I_Fwded_SD_PD ||
++          in_msg.type == CHIDataType:SnpRespData_I_PD_Fwded_SC ||
++          in_msg.type == CHIDataType:SnpRespData_I_Fwded_SC;
++      if (is_valid(dtbe) && dtbe.is_snp_tbe && dtbe.is_req_hazard && !p6_snoop_data) {
+         dtbe := getHazardTBE(dtbe);
+         // Late demand data while frozen ⇒ pre-grant; force a re-drive.
+         dtbe.ubccDemandRedrive := true;

@@ -1,0 +1,629 @@
+{
+  "all_classes_green": false,
+  "classes": {
+    "regression36": {
+      "counts": {
+        "NOT_RUN": 24,
+        "PASS": 5,
+        "STOPPED": 7
+      },
+      "nonpass": [
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-ish-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc262-queue-capacity-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-queue-capacity-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-queue-capacity-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc263-acquire-rmw-relay-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc263-acquire-rmw-relay-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc263-acquire-rmw-relay-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "regression-regression-2n1s-tc241-vanilla-llsc-s101-t1",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "regression-regression-2n1s-tc241-optimized-llsc-s101-t1",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "regression-regression-2n1s-tc242-vanilla-llsc-s101-t1",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "regression-regression-2n1s-tc242-optimized-llsc-s101-t1",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "regression-regression-2n1s-tc249-vanilla-llsc-token-s101-t1",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "regression-regression-2n1s-tc249-optimized-llsc-token-s101-t1",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "regression-regression-2n1s-tc253-vanilla-llsc-legacy-s101-t1",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "regression-regression-2n1s-tc253-optimized-llsc-legacy-s101-t1",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc256-relaxed-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc256-dmb-osh-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc256-dsb-ish-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc257-relaxed-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc257-dmb-osh-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc257-dsb-ish-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc259-relaxed-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc259-dsb-ish-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "negative-tc250-token",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "negative-tc251-token",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "negative-tc252-token",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        }
+      ],
+      "total": 36
+    },
+    "tc260-fail24": {
+      "counts": {
+        "NOT_RUN": 5,
+        "STOPPED": 19
+      },
+      "nonpass": [
+        {
+          "item_id": "short-tc260-dsb-sy-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-osh-split-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-osh-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-osh-split-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-sy-split-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-osh-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-osh-split-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-sy-split-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-sy-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-sy-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-sy-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-sy-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-osh-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-sy-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-osh-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-osh-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-osh-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-osh-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-sy-split-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-sy-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc260-dmb-osh-split-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc260-dsb-sy-split-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc260-dmb-osh-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc260-dsb-sy-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        }
+      ],
+      "total": 24
+    },
+    "tc262-fail12": {
+      "counts": {
+        "FAIL": 1,
+        "NOT_RUN": 10,
+        "PASS": 1
+      },
+      "nonpass": [
+        {
+          "item_id": "short-tc262-data-reorder-split-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-ack-loss-split-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-ack-loss-split-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-ack-loss-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": "/work/logs/early-tc262/runs/p1-1291e3c862183e87501c-80b79fb4c0",
+          "reason": "strict verifier MISMATCH: 'socket': ACK_DROP/ACK_DUPLICATE/LATE_CLEAR records omit socket; capacity-2/default also have ackLost=0,ackDuplicated=0,lateClearTicks=0 because fault binding exists only at sendClearReq, not silent cached-store stages",
+          "status": "FAIL"
+        },
+        {
+          "item_id": "short-tc262-ack-loss-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-data-reorder-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-ack-loss-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-ack-loss-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-data-reorder-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-data-reorder-split-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc262-data-reorder-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        }
+      ],
+      "total": 12
+    },
+    "timeout6": {
+      "counts": {
+        "NOT_RUN": 2,
+        "STOPPED": 4
+      },
+      "nonpass": [
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-ish-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-ish-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc263-acquire-rmw-relay-split-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc263-acquire-rmw-relay-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        }
+      ],
+      "total": 6
+    },
+    "tooling22": {
+      "counts": {
+        "NOT_RUN": 14,
+        "STOPPED": 8
+      },
+      "nonpass": [
+        {
+          "item_id": "short-tc259-dmb-sy-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dmb-ish-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-ish-split-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-ish-split-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc260-dsb-ish-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc264-wide-ISH-wide-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc264-split-ISH-split-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc260-dsb-ish-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "stopped at genuine FAIL gate; no strict verdict",
+          "status": "STOPPED"
+        },
+        {
+          "item_id": "short-tc264-wide-ISH-wide-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc264-wide-ISH-wide-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc264-split-ISH-split-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc264-split-ISH-split-ISH-ordinary-2n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc264-wide-ISH-wide-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc264-split-ISH-split-ISH-ordinary-2n2s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc257-dmb-ish-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc264-split-ISH-split-ISH-ordinary-2n2s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc264-wide-ISH-wide-ISH-ordinary-2n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc264-split-ISH-split-ISH-ordinary-8n1s-vanilla-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        },
+        {
+          "item_id": "short-tc264-wide-ISH-wide-ISH-ordinary-8n1s-optimized-s101",
+          "log_base": null,
+          "reason": "not admitted after genuine FAIL gate",
+          "status": "NOT_RUN"
+        }
+      ],
+      "total": 22
+    }
+  },
+  "counts": {
+    "FAIL": 1,
+    "NOT_RUN": 54,
+    "PASS": 6,
+    "STOPPED": 32
+  },
+  "final_artifact_hash_check": "PASS",
+  "finished": 1793543153.6919043,
+  "full609_started": false,
+  "smoke_gate_pass": false,
+  "source_unchanged_during_simulation": true,
+  "stopped_on": "short-tc262-ack-loss-split-ISH-ordinary-2n1s-optimized-s101",
+  "total": 93
+}

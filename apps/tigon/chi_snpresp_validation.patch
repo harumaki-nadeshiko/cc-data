@@ -1,0 +1,78 @@
+--- a/src/mem/ruby/protocol/chi/CHI-cache-actions.sm
++++ b/src/mem/ruby/protocol/chi/CHI-cache-actions.sm
+@@ -2856,10 +2856,37 @@
+   assert(is_valid(tbe));
+   assert(tbe.expected_snp_resp.hasExpected());
+   peek(datInPort, CHIDataMsg) {
++    // P6 validation: every snoop data response must still be outstanding for
++    // this TBE and must match the responder's directory role. This catches a
++    // late/redirected reply from another snoop context (hazard) before it is
++    // counted, and catches stale-clean stacking that would otherwise consume
++    // a response expected by a different data-bearing snoop.
++    assert(tbe.expected_snp_resp.expected() > 0);
++    assert(tbe.dir_sharers.isElement(in_msg.responder));
++    if ((in_msg.type == CHIDataType:SnpRespData_I_PD) ||
++        (in_msg.type == CHIDataType:SnpRespData_SD) ||
++        (in_msg.type == CHIDataType:SnpRespData_UC) ||
++        (in_msg.type == CHIDataType:SnpRespData_UD)) {
++      assert(tbe.dir_ownerExists && (tbe.dir_owner == in_msg.responder));
++    } else if ((in_msg.type == CHIDataType:SnpRespData_SC) ||
++               (in_msg.type == CHIDataType:SnpRespData_SC_PD) ||
++               (in_msg.type == CHIDataType:SnpRespData_SC_Fwded_SC) ||
++               (in_msg.type == CHIDataType:SnpRespData_SC_Fwded_SD_PD) ||
++               (in_msg.type == CHIDataType:SnpRespData_SC_PD_Fwded_SC) ||
++               (in_msg.type == CHIDataType:SnpRespData_SD_Fwded_SC) ||
++               (in_msg.type == CHIDataType:SnpRespData_I_Fwded_SD_PD) ||
++               (in_msg.type == CHIDataType:SnpRespData_I_PD_Fwded_SC) ||
++               (in_msg.type == CHIDataType:SnpRespData_I_Fwded_SC)) {
++      assert((tbe.dir_ownerExists == false) ||
++             (tbe.dir_owner == in_msg.responder));
++    } else if (in_msg.type != CHIDataType:SnpRespData_I) {
++      error("Unexpected snoop data response type");
++    }
+     // Decrement pending
+     if (tbe.expected_snp_resp.receiveData(in_msg.type) == false) {
+       error("Received unexpected message");
+     }
++    assert(tbe.expected_snp_resp.expected() >= 0);
+     DPRINTF(RubyGenerated, "[HNF-CU-SNPDATARESP] addr=%#x type=%d remain=%d\n",
+             address, in_msg.type, tbe.expected_snp_resp.expected());
+     // Copy data to tbe only if we didn't have valid data or the received
+@@ -3427,10 +3454,37 @@
+ action(Receive_SnpResp, desc="") {
+   assert(tbe.expected_snp_resp.hasExpected());
+   peek(rspInPort, CHIResponseMsg) {
++    // P6 validation: a snoop response must still be outstanding for this TBE
++    // and its type must agree with the responder's directory role. A reply
++    // redirected from a different snoop/hazard context therefore panics here
++    // instead of silently satisfying this TBE's expected count.
++    assert(tbe.expected_snp_resp.expected() > 0);
++    assert(tbe.dir_sharers.isElement(in_msg.responder));
++    if (in_msg.type == CHIResponseType:SnpResp_SC) {
++      assert((tbe.dir_ownerExists == false) ||
++             (tbe.dir_owner != in_msg.responder));
++    } else if ((in_msg.type == CHIResponseType:SnpResp_SC_Fwded_SC) ||
++               (in_msg.type == CHIResponseType:SnpResp_SC_Fwded_SD_PD)) {
++      assert((tbe.dir_ownerExists == false) ||
++             (tbe.dir_owner == in_msg.responder));
++    } else if ((in_msg.type == CHIResponseType:SnpResp_I_Fwded_UC) ||
++               (in_msg.type == CHIResponseType:SnpResp_I_Fwded_UD_PD)) {
++      assert(tbe.dir_sharers.count() == 1);
++    } else if ((in_msg.type == CHIResponseType:SnpResp_UC_Fwded_I) ||
++               (in_msg.type == CHIResponseType:SnpResp_UD_Fwded_I) ||
++               (in_msg.type == CHIResponseType:SnpResp_SD_Fwded_I)) {
++      assert(tbe.dir_ownerExists && (tbe.dir_owner == in_msg.responder));
++    } else if (in_msg.type == CHIResponseType:SnpResp_SC_Fwded_I) {
++      assert((tbe.dir_ownerExists == false) ||
++             (tbe.dir_owner != in_msg.responder));
++    } else if (in_msg.type != CHIResponseType:SnpResp_I) {
++      error("Unexpected snoop response type");
++    }
+     // Decrement pending
+     if (tbe.expected_snp_resp.receiveResp(in_msg.type) == false) {
+       error("Received unexpected message");
+     }
++    assert(tbe.expected_snp_resp.expected() >= 0);
+     DPRINTF(RubyGenerated, "[STALE-MISMATCH] addr=%#x type=%d stale=%d tbe_stale=%d\n",
+             address, in_msg.type, in_msg.stale, tbe.is_stale);
+     DPRINTF(RubyGenerated, "[HNF-CU-SNPRESP] addr=%#x type=%d remain=%d responder=%s\n",

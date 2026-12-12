@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "model_id": "arm-aarch64-herdtools7-7.58-rcsc-mca",
+  "repository": "https://github.com/herd/herdtools7.git",
+  "herd_version": "7.58",
+  "commit": "1ca343e16a2038e406d1ac674e7e3a1b722b36c7",
+  "model_path": "herd/libdir/aarch64.cat",
+  "model_git_blob_sha1": "b33c20a161cff5ce487df3b9192d006b75bdf909",
+  "status": "UNVERIFIED_NOT_EXECUTED",
+  "architecture": "AArch64, Normal coherent, aligned 64-bit, MCA, LDAR RCsc",
+  "scope_reference": "scope_reference.py:v1",
+  "receipt": "build/m1/litmus/model-verification.json",
+  "notes": "Pin the entire commit, including CAT includes. Full-domain results require herd enumeration. Stock CAT is not evidence for split-ISH scope. No model execution has occurred."
+}

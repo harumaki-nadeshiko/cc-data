@@ -1,0 +1,206 @@
+{
+  "schema": 1,
+  "policy": "All fields on every listed event are protected, including optional fields, phases and multiplicity. Only STREAM identity dictionary substitution and lossless gzip/zstd framing may change representation. Preserve per-producer record order, tick and eventSeq. Measured fence evidence includes its complete same-generation causal prefix.",
+  "consumers": [
+    "memory_order_verify.py",
+    "protocol_watchdog.py",
+    "verify.py",
+    "../../scripts/patch_combo_audit.py"
+  ],
+  "dictionary_tags": [
+    "ORDER-ACCESS",
+    "ORDER-OBLIGATION",
+    "OUTER-ORDER"
+  ],
+  "dictionary_fields": [
+    "session",
+    "node",
+    "cpu",
+    "contextGeneration"
+  ],
+  "protected_tag_patterns": [
+    "ORDER-.*",
+    "OUTER-.*",
+    "FENCE_RETURN",
+    "LITMUS-.*",
+    "LITMUS_ITERATION_DONE",
+    "MONITOR-LIFECYCLE",
+    "LLSC-.*",
+    "ATOMIC.*",
+    "LOGICAL-OP",
+    "UBCC-STATE",
+    "HOME-STATE",
+    "CPU-STATE",
+    "EP-STATE",
+    "NODE-STATE",
+    "PROCESS-MANIFEST-.*",
+    "M1-.*",
+    "SE-.*",
+    "PHASE",
+    "E2E.*",
+    "RESOURCE-RESULT"
+  ],
+  "required_fields": {
+    "ORDER-ACCESS": [
+      "session",
+      "node",
+      "cpu",
+      "contextGeneration",
+      "orderSeq",
+      "kind",
+      "home",
+      "targetNode",
+      "line",
+      "acquire",
+      "children",
+      "round",
+      "stage",
+      "tick",
+      "eventSeq"
+    ],
+    "ORDER-OBLIGATION": [
+      "session",
+      "node",
+      "cpu",
+      "contextGeneration",
+      "orderSeq",
+      "childId",
+      "kind",
+      "phase",
+      "round",
+      "stage",
+      "tick",
+      "eventSeq"
+    ],
+    "ORDER-STORE": [
+      "session",
+      "node",
+      "cpu",
+      "contextGeneration",
+      "orderSeq",
+      "phase",
+      "line",
+      "value",
+      "round",
+      "sameValue",
+      "tick",
+      "eventSeq"
+    ],
+    "ORDER-QUEUE": [
+      "session",
+      "node",
+      "socket",
+      "cpu",
+      "contextGeneration",
+      "orderSeq",
+      "commitId",
+      "line",
+      "value",
+      "stage",
+      "capacity",
+      "depth",
+      "round",
+      "independent",
+      "tick",
+      "eventSeq"
+    ],
+    "ORDER-RELAY": [
+      "iteration",
+      "stage",
+      "node",
+      "cpu",
+      "phase",
+      "tick",
+      "eventSeq"
+    ],
+    "OUTER-ORDER": [
+      "session",
+      "node",
+      "cpu",
+      "contextGeneration",
+      "seq",
+      "generation",
+      "orderSeq",
+      "tick",
+      "eventSeq"
+    ],
+    "ORDER-FENCE": [
+      "session",
+      "node",
+      "cpu",
+      "contextGeneration",
+      "fenceId",
+      "cutSeq",
+      "kind",
+      "domain",
+      "accessClass",
+      "phase",
+      "tick",
+      "eventSeq"
+    ],
+    "ORDER-INJECT": [
+      "phase",
+      "home",
+      "session",
+      "node",
+      "cpu",
+      "round",
+      "argument",
+      "epoch",
+      "tick"
+    ],
+    "ORDER-STORE-FINAL": [
+      "node",
+      "thread",
+      "value",
+      "guard",
+      "expectedGuard",
+      "drained",
+      "errors"
+    ],
+    "ORDER-STORE-COVERAGE": [
+      "sameValue",
+      "dirtyOwnerTransfer",
+      "neighborGuard",
+      "session",
+      "node",
+      "cpu",
+      "contextGeneration",
+      "orderSeq",
+      "tick"
+    ],
+    "ORDER-OBSERVE": [
+      "node",
+      "thread",
+      "sample",
+      "value",
+      "previous",
+      "errors"
+    ]
+  },
+  "terminal_proofs": [
+    "ClearAck",
+    "InvalidateAck",
+    "InstallAck",
+    "PublicationAck",
+    "AtomicResultAck",
+    "LoadComplete",
+    "StoreVisible",
+    "Squash"
+  ],
+  "store_contract": {
+    "tc": 261,
+    "architecture_stores_per_round": 2,
+    "phases": [
+      "ARCH",
+      "ENQUEUE",
+      "APPLY"
+    ],
+    "coverage": [
+      "sameValue",
+      "dirtyOwnerTransfer",
+      "neighborGuard"
+    ]
+  },
+  "queue_relay_contract": "Preserve every ORDER-QUEUE and ORDER-RELAY phase and field, not just summaries."
+}

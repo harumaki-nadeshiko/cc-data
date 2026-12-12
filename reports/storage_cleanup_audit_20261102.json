@@ -1,0 +1,72 @@
+{
+  "allocated_freed_bytes": 479736733696,
+  "errors": [],
+  "groups": {
+    "b-fix-m1m2-r2-20260927": {
+      "allocated_archive_and_receipt_bytes": 11318571008,
+      "allocated_raw_bytes": 121333485568,
+      "archive_bytes": 11241118635,
+      "files": 11233,
+      "raw_bytes": 121299836453
+    },
+    "patch-combo-20261029": {
+      "allocated_archive_and_receipt_bytes": 6080344064,
+      "allocated_raw_bytes": 120289095680,
+      "archive_bytes": 5600328712,
+      "files": 67745,
+      "raw_bytes": 120126429601
+    },
+    "pristine-o3-ubcc-20261029": {
+      "allocated_archive_and_receipt_bytes": 426430464,
+      "allocated_raw_bytes": 7471038464,
+      "archive_bytes": 381819996,
+      "files": 6282,
+      "raw_bytes": 7454868853
+    },
+    "results": {
+      "allocated_archive_and_receipt_bytes": 2357567488,
+      "allocated_raw_bytes": 24586600448,
+      "archive_bytes": 2212346486,
+      "files": 20744,
+      "raw_bytes": 24529772870
+    },
+    "se-phase1": {
+      "allocated_archive_and_receipt_bytes": 6388662272,
+      "allocated_raw_bytes": 157681516544,
+      "archive_bytes": 6145946472,
+      "files": 34746,
+      "raw_bytes": 157584891919
+    },
+    "tc254264-single-o3-20261029": {
+      "allocated_archive_and_receipt_bytes": 1060368384,
+      "allocated_raw_bytes": 20549984256,
+      "archive_bytes": 1003535242,
+      "files": 7874,
+      "raw_bytes": 20529954621
+    },
+    "upgrade-orphan-fix-20261030T1202Z": {
+      "allocated_archive_and_receipt_bytes": 2249035776,
+      "allocated_raw_bytes": 43641253888,
+      "archive_bytes": 2162158571,
+      "files": 12208,
+      "raw_bytes": 43613086779
+    },
+    "v6-m3-20261014": {
+      "allocated_archive_and_receipt_bytes": 946589696,
+      "allocated_raw_bytes": 15011328000,
+      "archive_bytes": 712099821,
+      "files": 33934,
+      "raw_bytes": 14934810578
+    }
+  },
+  "manifest_sha256": "dc36019cafea5d5bb89e5d3a6bcdd1111e2941b1d78ea8c2ea8e3940da406e7d",
+  "required_keep_verified": true,
+  "status": "PASS",
+  "totals": {
+    "allocated_archive_and_receipt_bytes": 30827569152,
+    "allocated_raw_bytes": 510564302848,
+    "archive_bytes": 29459353935,
+    "files": 194766,
+    "raw_bytes": 510073651674
+  }
+}

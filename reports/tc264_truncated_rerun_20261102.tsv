@@ -1,0 +1,9 @@
+item_id	status	checker_time_s	peak_RSS_MiB	reason
+short-tc264-split-ISH-split-ISH-ordinary-2n1s-vanilla-s101	PASS	529.327	21.117	
+short-tc264-split-ISH-split-ISH-ordinary-2n2s-vanilla-s101	PASS	511.506	22.836	
+short-tc264-split-ISH-split-ISH-ordinary-2n2s-optimized-s101	PASS	544.457	21.938	
+short-tc264-split-ISH-split-ISH-ordinary-8n1s-vanilla-s101	PASS	545.288	32.926	
+short-tc264-split-ISH-split-ISH-ordinary-8n1s-optimized-s101	PASS	552.966	33.039	
+short-tc264-wide-ISH-wide-ISH-ordinary-2n1s-vanilla-s101	PASS	517.275	20.711	
+short-tc264-wide-ISH-wide-ISH-ordinary-2n2s-optimized-s101	PASS	517.531	22.133	
+short-tc264-wide-ISH-wide-ISH-ordinary-8n1s-vanilla-s101	PASS	515.874	33.113	

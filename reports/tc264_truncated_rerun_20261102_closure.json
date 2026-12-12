@@ -1,0 +1,352 @@
+{
+  "all_eight_complete_and_judged": true,
+  "artifacts_unchanged": true,
+  "evidence_truncated": false,
+  "memory_kill_used": false,
+  "no_tmpfs_scratch": true,
+  "pass_retention": "summary.json + verdict.json only",
+  "per_item": [
+    {
+      "archives": 10,
+      "checker_time_s": 529.327,
+      "child_exit_codes": {
+        "gem5_node0": 0,
+        "gem5_node1": 0,
+        "networksim": 0,
+        "ubio_n0_s0": 0,
+        "ubio_n1_s0": 0
+      },
+      "decoded_bytes": 77425825770,
+      "deleted_generated_launch_bytes": 654653,
+      "execution_stages": [
+        "same-O3 six-instruction precheck",
+        "ish",
+        "osh",
+        "sy"
+      ],
+      "fences": 3048,
+      "gzip_footer_verified": true,
+      "item_id": "short-tc264-split-ISH-split-ISH-ordinary-2n1s-vanilla-s101",
+      "measured_scopes": 3,
+      "members": 1920849676,
+      "peak_RSS_MiB": 21.117,
+      "retained_files": [
+        "summary.json",
+        "verdict.json"
+      ],
+      "rounds_per_scope": 1000,
+      "run_id": "tc264-r8-dd68e13a0976",
+      "status": "PASS",
+      "stop_path": "none; normal endpoint exit and EOF drain",
+      "streaming_archives_verified": true,
+      "watchdog_status": "PASS_WATCHDOG",
+      "zstd_roundtrip_verified": true
+    },
+    {
+      "archives": 14,
+      "checker_time_s": 511.506,
+      "child_exit_codes": {
+        "gem5_node0": 0,
+        "gem5_node1": 0,
+        "networksim": 0,
+        "ubio_n0_s0": 0,
+        "ubio_n0_s1": 0,
+        "ubio_n1_s0": 0,
+        "ubio_n1_s1": 0
+      },
+      "decoded_bytes": 74651002018,
+      "deleted_generated_launch_bytes": 656775,
+      "execution_stages": [
+        "same-O3 six-instruction precheck",
+        "ish",
+        "osh",
+        "sy"
+      ],
+      "fences": 3048,
+      "gzip_footer_verified": true,
+      "item_id": "short-tc264-split-ISH-split-ISH-ordinary-2n2s-vanilla-s101",
+      "measured_scopes": 3,
+      "members": 1963944111,
+      "peak_RSS_MiB": 22.836,
+      "retained_files": [
+        "summary.json",
+        "verdict.json"
+      ],
+      "rounds_per_scope": 1000,
+      "run_id": "tc264-r8-96d48cc6f017",
+      "status": "PASS",
+      "stop_path": "none; normal endpoint exit and EOF drain",
+      "streaming_archives_verified": true,
+      "watchdog_status": "PASS_WATCHDOG",
+      "zstd_roundtrip_verified": true
+    },
+    {
+      "archives": 14,
+      "checker_time_s": 544.457,
+      "child_exit_codes": {
+        "gem5_node0": 0,
+        "gem5_node1": 0,
+        "networksim": 0,
+        "ubio_n0_s0": 0,
+        "ubio_n0_s1": 0,
+        "ubio_n1_s0": 0,
+        "ubio_n1_s1": 0
+      },
+      "decoded_bytes": 79222383873,
+      "deleted_generated_launch_bytes": 656775,
+      "execution_stages": [
+        "same-O3 six-instruction precheck",
+        "ish",
+        "osh",
+        "sy"
+      ],
+      "fences": 3048,
+      "gzip_footer_verified": true,
+      "item_id": "short-tc264-split-ISH-split-ISH-ordinary-2n2s-optimized-s101",
+      "measured_scopes": 3,
+      "members": 1963915267,
+      "peak_RSS_MiB": 21.938,
+      "retained_files": [
+        "summary.json",
+        "verdict.json"
+      ],
+      "rounds_per_scope": 1000,
+      "run_id": "tc264-r8-f065adb929d1",
+      "status": "PASS",
+      "stop_path": "none; normal endpoint exit and EOF drain",
+      "streaming_archives_verified": true,
+      "watchdog_status": "PASS_WATCHDOG",
+      "zstd_roundtrip_verified": true
+    },
+    {
+      "archives": 40,
+      "checker_time_s": 545.288,
+      "child_exit_codes": {
+        "gem5_node0": 0,
+        "gem5_node1": 0,
+        "gem5_node2": 0,
+        "gem5_node3": 0,
+        "gem5_node4": 0,
+        "gem5_node5": 0,
+        "gem5_node6": 0,
+        "gem5_node7": 0,
+        "networksim": 0,
+        "ubio_n0_s0": 0,
+        "ubio_n1_s0": 0,
+        "ubio_n2_s0": 0,
+        "ubio_n3_s0": 0,
+        "ubio_n4_s0": 0,
+        "ubio_n5_s0": 0,
+        "ubio_n6_s0": 0,
+        "ubio_n7_s0": 0
+      },
+      "decoded_bytes": 79595792297,
+      "deleted_generated_launch_bytes": 656255,
+      "execution_stages": [
+        "same-O3 six-instruction precheck",
+        "ish",
+        "osh",
+        "sy"
+      ],
+      "fences": 3096,
+      "gzip_footer_verified": true,
+      "item_id": "short-tc264-split-ISH-split-ISH-ordinary-8n1s-vanilla-s101",
+      "measured_scopes": 3,
+      "members": 1980343965,
+      "peak_RSS_MiB": 32.926,
+      "retained_files": [
+        "summary.json",
+        "verdict.json"
+      ],
+      "rounds_per_scope": 1000,
+      "run_id": "tc264-r8-818068375469",
+      "status": "PASS",
+      "stop_path": "none; normal endpoint exit and EOF drain",
+      "streaming_archives_verified": true,
+      "watchdog_status": "PASS_WATCHDOG",
+      "zstd_roundtrip_verified": true
+    },
+    {
+      "archives": 40,
+      "checker_time_s": 552.966,
+      "child_exit_codes": {
+        "gem5_node0": 0,
+        "gem5_node1": 0,
+        "gem5_node2": 0,
+        "gem5_node3": 0,
+        "gem5_node4": 0,
+        "gem5_node5": 0,
+        "gem5_node6": 0,
+        "gem5_node7": 0,
+        "networksim": 0,
+        "ubio_n0_s0": 0,
+        "ubio_n1_s0": 0,
+        "ubio_n2_s0": 0,
+        "ubio_n3_s0": 0,
+        "ubio_n4_s0": 0,
+        "ubio_n5_s0": 0,
+        "ubio_n6_s0": 0,
+        "ubio_n7_s0": 0
+      },
+      "decoded_bytes": 79592807202,
+      "deleted_generated_launch_bytes": 656255,
+      "execution_stages": [
+        "same-O3 six-instruction precheck",
+        "ish",
+        "osh",
+        "sy"
+      ],
+      "fences": 3096,
+      "gzip_footer_verified": true,
+      "item_id": "short-tc264-split-ISH-split-ISH-ordinary-8n1s-optimized-s101",
+      "measured_scopes": 3,
+      "members": 1980319239,
+      "peak_RSS_MiB": 33.039,
+      "retained_files": [
+        "summary.json",
+        "verdict.json"
+      ],
+      "rounds_per_scope": 1000,
+      "run_id": "tc264-r8-2aff2f822a7c",
+      "status": "PASS",
+      "stop_path": "none; normal endpoint exit and EOF drain",
+      "streaming_archives_verified": true,
+      "watchdog_status": "PASS_WATCHDOG",
+      "zstd_roundtrip_verified": true
+    },
+    {
+      "archives": 10,
+      "checker_time_s": 517.275,
+      "child_exit_codes": {
+        "gem5_node0": 0,
+        "gem5_node1": 0,
+        "networksim": 0,
+        "ubio_n0_s0": 0,
+        "ubio_n1_s0": 0
+      },
+      "decoded_bytes": 74863353582,
+      "deleted_generated_launch_bytes": 654651,
+      "execution_stages": [
+        "same-O3 six-instruction precheck",
+        "ish",
+        "osh",
+        "sy"
+      ],
+      "fences": 3048,
+      "gzip_footer_verified": true,
+      "item_id": "short-tc264-wide-ISH-wide-ISH-ordinary-2n1s-vanilla-s101",
+      "measured_scopes": 3,
+      "members": 1861311942,
+      "peak_RSS_MiB": 20.711,
+      "retained_files": [
+        "summary.json",
+        "verdict.json"
+      ],
+      "rounds_per_scope": 1000,
+      "run_id": "tc264-r8-bf406ae8cd24",
+      "status": "PASS",
+      "stop_path": "none; normal endpoint exit and EOF drain",
+      "streaming_archives_verified": true,
+      "watchdog_status": "PASS_WATCHDOG",
+      "zstd_roundtrip_verified": true
+    },
+    {
+      "archives": 14,
+      "checker_time_s": 517.531,
+      "child_exit_codes": {
+        "gem5_node0": 0,
+        "gem5_node1": 0,
+        "networksim": 0,
+        "ubio_n0_s0": 0,
+        "ubio_n0_s1": 0,
+        "ubio_n1_s0": 0,
+        "ubio_n1_s1": 0
+      },
+      "decoded_bytes": 75062728639,
+      "deleted_generated_launch_bytes": 656773,
+      "execution_stages": [
+        "same-O3 six-instruction precheck",
+        "ish",
+        "osh",
+        "sy"
+      ],
+      "fences": 3048,
+      "gzip_footer_verified": true,
+      "item_id": "short-tc264-wide-ISH-wide-ISH-ordinary-2n2s-optimized-s101",
+      "measured_scopes": 3,
+      "members": 1866891428,
+      "peak_RSS_MiB": 22.133,
+      "retained_files": [
+        "summary.json",
+        "verdict.json"
+      ],
+      "rounds_per_scope": 1000,
+      "run_id": "tc264-r8-75fa2523df9f",
+      "status": "PASS",
+      "stop_path": "none; normal endpoint exit and EOF drain",
+      "streaming_archives_verified": true,
+      "watchdog_status": "PASS_WATCHDOG",
+      "zstd_roundtrip_verified": true
+    },
+    {
+      "archives": 40,
+      "checker_time_s": 515.874,
+      "child_exit_codes": {
+        "gem5_node0": 0,
+        "gem5_node1": 0,
+        "gem5_node2": 0,
+        "gem5_node3": 0,
+        "gem5_node4": 0,
+        "gem5_node5": 0,
+        "gem5_node6": 0,
+        "gem5_node7": 0,
+        "networksim": 0,
+        "ubio_n0_s0": 0,
+        "ubio_n1_s0": 0,
+        "ubio_n2_s0": 0,
+        "ubio_n3_s0": 0,
+        "ubio_n4_s0": 0,
+        "ubio_n5_s0": 0,
+        "ubio_n6_s0": 0,
+        "ubio_n7_s0": 0
+      },
+      "decoded_bytes": 74633204808,
+      "deleted_generated_launch_bytes": 656253,
+      "execution_stages": [
+        "same-O3 six-instruction precheck",
+        "ish",
+        "osh",
+        "sy"
+      ],
+      "fences": 3096,
+      "gzip_footer_verified": true,
+      "item_id": "short-tc264-wide-ISH-wide-ISH-ordinary-8n1s-vanilla-s101",
+      "measured_scopes": 3,
+      "members": 1860956672,
+      "peak_RSS_MiB": 33.113,
+      "retained_files": [
+        "summary.json",
+        "verdict.json"
+      ],
+      "rounds_per_scope": 1000,
+      "run_id": "tc264-r8-aec95d021f21",
+      "status": "PASS",
+      "stop_path": "none; normal endpoint exit and EOF drain",
+      "streaming_archives_verified": true,
+      "watchdog_status": "PASS_WATCHDOG",
+      "zstd_roundtrip_verified": true
+    }
+  ],
+  "prior_receipts_unchanged": true,
+  "remaining_processes": [],
+  "sigkill_used": false,
+  "source_hashes": {
+    "scripts/build_streaming_checker.sh": "e198a02722c6d7c2bc19b4a37267ca87c2eab36f36b8e45d16b84c080a222eb1",
+    "scripts/check_streaming_order.py": "7c7458cd8aca6d28b251377cd5b89ffd7d5ada2261e2247cae46d8f1d366be84",
+    "scripts/run_tc264_truncated_rerun.py": "71a0150613b41b3cb7c4faef6b9bbe05ba6456303a006609cb85b089f6d7fa44",
+    "tests/e2e/memory_order_verify.py": "01038696685462d2b01e041ceb0cf40fffb086dead6bd8c69500a5c244895a1a",
+    "tests/e2e/verify.py": "ef898a3ce843661f73178b8c1ff6ee74f44a5237ecbf52e97866330488c455b4",
+    "tools/streaming_order_checker.cc": "eede5ebdb52316132e51265dc52231843f78c7c6d5381c550ac1c5cecc387bfe"
+  },
+  "status": "PASS"
+}

@@ -1,0 +1,35 @@
+--- a/src/cpu/o3/cpu.cc
++++ b/src/cpu/o3/cpu.cc
+@@ -741,6 +741,20 @@
+ 
+     DPRINTF(Drain, "Draining...\n");
+ 
++    // An unused SE context starts Halted, but startupStage() leaves its
++    // frontend Running. It will never commit an instruction or get an exit
++    // callback to put that frontend in its terminal state. Complete only
++    // this never-activated context's existing halt lifecycle here.
++    if (!FullSystem) {
++        for (auto t : threadContexts) {
++            if (t->status() == gem5::ThreadContext::Halted &&
++                t->readLastActivate() == 0) {
++                bac.haltThread(t->threadId());
++                fetch.haltThread(t->threadId());
++            }
++        }
++    }
++
+     // We only need to signal a drain to the commit stage as this
+     // initiates squashing controls the draining. Once the commit
+     // stage commits an instruction where it is safe to stop, it'll
+@@ -1501,6 +1515,11 @@
+             it++;
+         }
+     }
++
++    // This event runs after tick(), and haltContext() can cancel the next
++    // tick. Recheck after the real exit cleanup, otherwise an already empty
++    // CPU may never notify DrainManager. Keep every stage's drained check.
++    tryDrain();
+ }
+ 
+ void

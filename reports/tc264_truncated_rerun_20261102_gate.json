@@ -1,0 +1,41 @@
+{
+  "all_eight_evidence_complete": true,
+  "all_eight_judged": true,
+  "artifacts_unchanged": true,
+  "build": {
+    "build/ARM/gem5.opt": "1b05ad6d567e92a7ef049a6537d3ef1005173c0c0dd51f7258c77574730f30be",
+    "build/bin/barrier_manager": "ee203c5f325fd320f328bf5e009556887f6c05619772e5bc6a071719a8bd1a13",
+    "build/bin/networksim": "94f3e65cb2ce20257611eab1cff2b4f80d7ef70e10b1a0f5af2ec6367d401b89",
+    "build/bin/ubio": "3d690155935bd57a9a594c78494470e2cce622d9a2b272118f36dd4c07ba308c",
+    "build/m1/workloads/tc264_2n1s.elf": "4c18f50c87aaf35cb9da76318a4d0db3951a601efaf3d50870ae6eb56e4bb66f",
+    "build/m1/workloads/tc264_2n2s.elf": "8367267b78286cf182e1630bb38f10917f00742d5acb1a52bb729edd89cbf7d1",
+    "build/m1/workloads/tc264_8n1s.elf": "04ec92fbb7bccdef7803c36c1d80ea42ad9dc19e72e13d9b908c4dcfeb3c5cde",
+    "build/streaming_order_checker": "4d190123bd6691b9ed96e799c080ecd41743e7a36c03f33211a6d3398f67fd0c"
+  },
+  "closure_audit": "closure-audit.json",
+  "counts": {
+    "PASS": 93
+  },
+  "eight_concurrent": true,
+  "elapsed_sec": 4103.005922317505,
+  "evidence_truncated": false,
+  "full609_started": false,
+  "launch_spread_sec": 0.00030803680419921875,
+  "nonpass": [],
+  "output": "/work/logs/tc264-truncated-rerun-streaming-20261102",
+  "prior_receipts_unchanged": true,
+  "remaining_processes": [],
+  "rerun_count": 8,
+  "smoke_gate_closed": true,
+  "smoke_gate_pass": true,
+  "source_hashes": {
+    "scripts/build_streaming_checker.sh": "e198a02722c6d7c2bc19b4a37267ca87c2eab36f36b8e45d16b84c080a222eb1",
+    "scripts/check_streaming_order.py": "7c7458cd8aca6d28b251377cd5b89ffd7d5ada2261e2247cae46d8f1d366be84",
+    "scripts/run_tc264_truncated_rerun.py": "71a0150613b41b3cb7c4faef6b9bbe05ba6456303a006609cb85b089f6d7fa44",
+    "tests/e2e/memory_order_verify.py": "01038696685462d2b01e041ceb0cf40fffb086dead6bd8c69500a5c244895a1a",
+    "tests/e2e/verify.py": "ef898a3ce843661f73178b8c1ff6ee74f44a5237ecbf52e97866330488c455b4",
+    "tools/streaming_order_checker.cc": "eede5ebdb52316132e51265dc52231843f78c7c6d5381c550ac1c5cecc387bfe"
+  },
+  "source_sha256": "e0ce73452a0ebde470edcbce25f8c683c57ef95a76cba04d650e3a3fc5a442a2",
+  "total": 93
+}

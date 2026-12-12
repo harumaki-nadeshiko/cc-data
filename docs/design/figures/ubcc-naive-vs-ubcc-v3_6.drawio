@@ -1,0 +1,593 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mxfile host="app.diagrams.net">
+  <diagram name="原始设计 · 术语与配色对齐" id="original-panels">
+    <mxGraphModel grid="1" gridSize="10" page="0" pageWidth="1240" pageHeight="1160" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f0f5f8;fontColor=#20364d;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;" value="" vertex="1">
+          
+          
+          <mxGeometry height="320.0" width="440.0" x="280.0" y="70.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-6" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=#f0f5f8;align=center;verticalAlign=middle;rounded=0;fontColor=#20364d;fontFamily=Microsoft YaHei;fontSize=16;" value="&lt;i&gt;IODie&lt;/i&gt;" vertex="1">
+          
+          
+          <mxGeometry height="40.0" width="80.0" x="300.0" y="90.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-11" edge="1" parent="1" source="naive-6OXT6a5tbEBONNpEPXUA-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.25;exitDx=0;exitDy=0;strokeColor=#cf8a32;fontColor=#20364d;fontStyle=1;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=16;" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry">
+            
+            
+            <mxPoint x="120.0" y="200.0" as="targetPoint"/>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-12" edge="1" parent="1" source="naive-6OXT6a5tbEBONNpEPXUA-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.75;exitDx=0;exitDy=0;startArrow=classic;startFill=1;endArrow=none;endFill=0;strokeColor=#cf8a32;fontColor=#20364d;fontStyle=1;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=16;" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry">
+            
+            
+            <mxPoint x="120.0" y="260.0" as="targetPoint"/>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-21" edge="1" parent="1" source="naive-6OXT6a5tbEBONNpEPXUA-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;strokeColor=#284e76;" target="naive-6OXT6a5tbEBONNpEPXUA-13" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-10" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="IO" vertex="1">
+          
+          
+          <mxGeometry height="120.0" width="80.0" x="280.0" y="170.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-22" edge="1" parent="1" source="naive-6OXT6a5tbEBONNpEPXUA-13" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.75;exitDx=0;exitDy=0;entryX=1;entryY=0.75;entryDx=0;entryDy=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;strokeColor=#284e76;" target="naive-6OXT6a5tbEBONNpEPXUA-10" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-13" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="&lt;b&gt;ResidentDir&lt;/b&gt;&lt;br&gt;（片上热目录）" vertex="1">
+          
+          
+          <mxGeometry height="120.0" width="200.0" x="480.0" y="170.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-20" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="一致性请求" vertex="1">
+          
+          
+          <mxGeometry height="120.0" width="80.0" x="40.0" y="170.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-31" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f0f5f8;fontColor=#20364d;strokeColor=#284e76;dashed=1;dashPattern=12 12;fontFamily=Microsoft YaHei;fontSize=16;" value="" vertex="1">
+          
+          
+          <mxGeometry height="320.0" width="200.0" x="760.0" y="70.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-32" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=#f0f5f8;align=center;verticalAlign=middle;rounded=0;fontColor=#20364d;fontFamily=Microsoft YaHei;fontSize=16;" value="&lt;i&gt;DRAM&lt;/i&gt;" vertex="1">
+          
+          
+          <mxGeometry height="40.0" width="80.0" x="780.0" y="90.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="naive-6OXT6a5tbEBONNpEPXUA-33" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=#f0f5f8;align=center;verticalAlign=middle;rounded=0;fontColor=#20364d;fontFamily=Microsoft YaHei;fontSize=16;" value="&lt;i&gt;（未使用）&lt;/i&gt;" vertex="1">
+          
+          
+          <mxGeometry height="80.0" width="140.0" x="790.0" y="190.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+      
+        <mxCell id="naive-title" parent="1" vertex="1" value="naive：容量替换与关系重建" style="text;html=1;align=left;strokeColor=none;fillColor=none;fontFamily=Microsoft YaHei;fontSize=24;fontStyle=1;fontColor=#284e76;">
+          <mxGeometry x="40" y="15" width="1100" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-3" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f0f5f8;fontColor=#20364d;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;" value="" vertex="1">
+          
+          
+          <mxGeometry height="320.0" width="160.0" x="700.0" y="790.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-15" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;fillColor=#f0f5f8;strokeColor=#284e76;" value="" vertex="1">
+          
+          
+          <mxGeometry height="220.0" width="300.0" x="880.0" y="510.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-SIQ7FMS3TIE9WpXEzeVu-1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f0f5f8;fontColor=#20364d;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;" value="" vertex="1">
+          
+          
+          <mxGeometry height="320.0" width="280.0" x="900.0" y="790.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-SIQ7FMS3TIE9WpXEzeVu-2" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f0f5f8;fontColor=#20364d;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;" value="" vertex="1">
+          
+          
+          <mxGeometry height="320.0" width="500.0" x="180.0" y="790.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-SIQ7FMS3TIE9WpXEzeVu-3" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=#f0f5f8;align=center;verticalAlign=middle;rounded=0;fontColor=#20364d;fontFamily=Microsoft YaHei;fontSize=16;" value="&lt;i&gt;IODie&lt;/i&gt;" vertex="1">
+          
+          
+          <mxGeometry height="40.0" width="80.0" x="200.0" y="810.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-SIQ7FMS3TIE9WpXEzeVu-4" edge="1" parent="1" source="ubcc-SIQ7FMS3TIE9WpXEzeVu-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.25;exitDx=0;exitDy=0;strokeColor=#cf8a32;fontColor=#20364d;fontStyle=1;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=16;" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry">
+            
+            
+            <mxPoint x="120.0" y="920.0" as="targetPoint"/>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-11" edge="1" parent="1" source="ubcc-SIQ7FMS3TIE9WpXEzeVu-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;strokeColor=#284e76;" target="ubcc-SIQ7FMS3TIE9WpXEzeVu-16" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry">
+            
+            
+            <Array as="points">
+              
+              
+              <mxPoint x="280.0" y="950.0"/>
+              
+              
+              <mxPoint x="280.0" y="880.0"/>
+              
+            
+            </Array>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-12" edge="1" parent="1" source="ubcc-SIQ7FMS3TIE9WpXEzeVu-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;strokeColor=#284e76;" target="ubcc-SIQ7FMS3TIE9WpXEzeVu-10" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry">
+            
+            
+            <Array as="points">
+              
+              
+              <mxPoint x="280.0" y="950.0"/>
+              
+              
+              <mxPoint x="280.0" y="990.0"/>
+              
+            
+            </Array>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-SIQ7FMS3TIE9WpXEzeVu-7" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="IO" vertex="1">
+          
+          
+          <mxGeometry height="120.0" width="80.0" x="180.0" y="890.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-8" edge="1" parent="1" source="ubcc-SIQ7FMS3TIE9WpXEzeVu-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;strokeColor=#284e76;" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry">
+            
+            
+            <Array as="points">
+              
+              
+              <mxPoint x="520.0" y="990.0"/>
+              
+              
+              <mxPoint x="520.0" y="950.0"/>
+              
+            
+            </Array>
+            
+            
+            <mxPoint x="560.0" y="950.0" as="targetPoint"/>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-9" edge="1" parent="1" source="ubcc-SIQ7FMS3TIE9WpXEzeVu-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.75;entryY=1;entryDx=0;entryDy=0;strokeColor=#b85450;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" target="ubcc-SIQ7FMS3TIE9WpXEzeVu-7" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-SIQ7FMS3TIE9WpXEzeVu-10" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="&lt;b&gt;ResidentDir&lt;/b&gt;&lt;br&gt;（片上热目录）" vertex="1">
+          
+          
+          <mxGeometry height="80.0" width="160.0" x="320.0" y="950.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-1" edge="1" parent="1" source="ubcc-SIQ7FMS3TIE9WpXEzeVu-11" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.75;exitDx=0;exitDy=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;fillColor=#ffe6cc;strokeColor=#cf8a32;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" target="ubcc-SIQ7FMS3TIE9WpXEzeVu-7" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-SIQ7FMS3TIE9WpXEzeVu-11" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="一致性请求" vertex="1">
+          
+          
+          <mxGeometry height="120.0" width="80.0" x="40.0" y="890.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-SIQ7FMS3TIE9WpXEzeVu-12" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=#f0f5f8;align=center;verticalAlign=middle;rounded=0;fontColor=#20364d;fontFamily=Microsoft YaHei;fontSize=16;" value="&lt;i&gt;DRAM&lt;/i&gt;" vertex="1">
+          
+          
+          <mxGeometry height="40.0" width="80.0" x="920.0" y="810.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-12" edge="1" parent="1" source="ubcc-SIQ7FMS3TIE9WpXEzeVu-14" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.75;exitDx=0;exitDy=0;entryX=1;entryY=0.75;entryDx=0;entryDy=0;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" target="ubcc-BjgygwnRFAytm-rGAsI7-7" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-SIQ7FMS3TIE9WpXEzeVu-14" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="&lt;b&gt;H64 Backstore&lt;/b&gt;&lt;br&gt;（metadata DRAM&lt;br&gt;冷目录）" vertex="1">
+          
+          
+          <mxGeometry height="120.0" width="200.0" x="940.0" y="890.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-7" edge="1" parent="1" source="ubcc-SIQ7FMS3TIE9WpXEzeVu-16" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;strokeColor=#284e76;" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry">
+            
+            
+            <Array as="points">
+              
+              
+              <mxPoint x="520.0" y="880.0"/>
+              
+              
+              <mxPoint x="520.0" y="950.0"/>
+              
+            
+            </Array>
+            
+            
+            <mxPoint x="560.0" y="950.0" as="targetPoint"/>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-SIQ7FMS3TIE9WpXEzeVu-16" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e2efda;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="&lt;b&gt;Bloom Filter&lt;/b&gt;" vertex="1">
+          
+          
+          <mxGeometry height="60.0" width="160.0" x="320.0" y="850.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-10" edge="1" parent="1" source="ubcc-BjgygwnRFAytm-rGAsI7-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=1;entryDx=0;entryDy=0;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" target="ubcc-SIQ7FMS3TIE9WpXEzeVu-7" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry">
+            
+            
+            <Array as="points">
+              
+              
+              <mxPoint x="610.0" y="1090.0"/>
+              
+              
+              <mxPoint x="200.0" y="1090.0"/>
+              
+            
+            </Array>
+            
+            
+            <mxPoint x="650.0" y="1010.0" as="sourcePoint"/>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-13" edge="1" parent="1" style="endArrow=classic;html=1;rounded=0;strokeColor=#b85450;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="">
+          
+          
+          <mxGeometry height="100.0" relative="1" width="100.0" as="geometry">
+            
+            
+            <mxPoint x="900.0" y="550.0" as="sourcePoint"/>
+            
+            
+            <mxPoint x="960.0" y="550.0" as="targetPoint"/>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-17" edge="1" parent="1" style="endArrow=classic;html=1;rounded=0;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="">
+          
+          
+          <mxGeometry height="100.0" relative="1" width="100.0" as="geometry">
+            
+            
+            <mxPoint x="900.0" y="626.0" as="sourcePoint"/>
+            
+            
+            <mxPoint x="960.0" y="626.0" as="targetPoint"/>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-18" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;fontStyle=1;fontFamily=Microsoft YaHei;fontSize=14;fontColor=#20364d;" value="ResidentDir 命中" vertex="1">
+          
+          
+          <mxGeometry height="60.0" width="120.0" x="1012.0" y="522.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-19" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;fontStyle=1;fontFamily=Microsoft YaHei;fontSize=14;fontColor=#20364d;" value="ResidentDir 未命中&lt;br&gt;&amp;amp; Bloom 命中" vertex="1">
+          
+          
+          <mxGeometry height="60.0" width="120.0" x="1012.0" y="594.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-22" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;fillColor=#f0f5f8;strokeColor=#284e76;" value="丢弃查询&lt;br&gt;（负命中）" vertex="1">
+          
+          
+          <mxGeometry height="80.0" width="100.0" x="560.0" y="664.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-23" edge="1" parent="1" style="endArrow=classic;html=1;rounded=0;strokeColor=#284e76;dashed=1;dashPattern=8 8;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="">
+          
+          
+          <mxGeometry height="100.0" relative="1" width="100.0" as="geometry">
+            
+            
+            <mxPoint x="900.0" y="696.0" as="sourcePoint"/>
+            
+            
+            <mxPoint x="960.0" y="696.0" as="targetPoint"/>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-IDcqoorOcYha8mlxipCW-24" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;fontStyle=1;fontFamily=Microsoft YaHei;fontSize=14;fontColor=#20364d;" value="Bloom 未命中" vertex="1">
+          
+          
+          <mxGeometry height="60.0" width="120.0" x="1010.0" y="664.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-2" edge="1" parent="1" source="ubcc-BjgygwnRFAytm-rGAsI7-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=0;strokeColor=#284e76;dashed=1;dashPattern=8 8;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" target="ubcc-IDcqoorOcYha8mlxipCW-22" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry">
+            
+            
+            <Array as="points">
+              
+              
+              <mxPoint x="610.0" y="790.0"/>
+              
+              
+              <mxPoint x="610.0" y="790.0"/>
+              
+            
+            </Array>
+            
+          
+          </mxGeometry>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-10" edge="1" parent="1" source="ubcc-BjgygwnRFAytm-rGAsI7-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0;exitDx=0;exitDy=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" target="ubcc-BjgygwnRFAytm-rGAsI7-7" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-1" parent="1" style="rhombus;whiteSpace=wrap;html=1;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;fillColor=#f0f5f8;strokeColor=#284e76;" value="查询?" vertex="1">
+          
+          
+          <mxGeometry height="120.0" width="100.0" x="560.0" y="890.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-5" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=#f0f5f8;align=center;verticalAlign=middle;rounded=0;fontColor=#20364d;fontFamily=Microsoft YaHei;fontSize=16;" value="&lt;i&gt;CompDie&lt;/i&gt;" vertex="1">
+          
+          
+          <mxGeometry height="40.0" width="140.0" x="710.0" y="810.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-9" edge="1" parent="1" source="ubcc-BjgygwnRFAytm-rGAsI7-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;startSize=2;endSize=2;startArrow=classic;startFill=1;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;strokeColor=#284e76;" target="ubcc-BjgygwnRFAytm-rGAsI7-8" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-11" edge="1" parent="1" source="ubcc-BjgygwnRFAytm-rGAsI7-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" target="ubcc-SIQ7FMS3TIE9WpXEzeVu-14" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-13" edge="1" parent="1" source="ubcc-BjgygwnRFAytm-rGAsI7-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.75;exitDx=0;exitDy=0;entryX=1;entryY=1;entryDx=0;entryDy=0;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" target="ubcc-BjgygwnRFAytm-rGAsI7-1" value="">
+          
+          
+          <mxGeometry relative="1" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-7" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#284e76;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="&lt;b&gt;Mem Ctrl&lt;/b&gt;" vertex="1">
+          
+          
+          <mxGeometry height="120.0" width="80.0" x="740.0" y="890.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+        
+        <mxCell id="ubcc-BjgygwnRFAytm-rGAsI7-8" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#284e76;dashed=1;dashPattern=12 12;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#20364d;" value="&lt;b&gt;L3 Cache&lt;/b&gt;" vertex="1">
+          
+          
+          <mxGeometry height="40.0" width="120.0" x="720.0" y="1050.0" as="geometry"/>
+          
+        
+        </mxCell>
+        
+      
+        <mxCell id="ubcc-title" parent="1" vertex="1" value="UBCC：分层目录与关系保留" style="text;html=1;align=left;strokeColor=none;fillColor=none;fontFamily=Microsoft YaHei;fontSize=24;fontStyle=1;fontColor=#284e76;">
+          <mxGeometry x="40" y="445" width="1100" height="40" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
