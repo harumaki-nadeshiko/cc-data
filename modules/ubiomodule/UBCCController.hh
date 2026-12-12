@@ -17,6 +17,10 @@
 #include "CoherenceMessage.hh"
 #include "ResidentDir.hh"
 #include "NodeAddressMap.hh"
+#include "protocol/AtomicRmw.hh"
+#include "protocol/AtomicReservation.hh"
+#include "protocol/AtomicLiveness.hh"
+#include "modules/ubiomodule/ubio_types.hh"
 
 namespace cc
 {
@@ -125,7 +129,8 @@ enum class UBCC_OuterReqType {
 };
 
 enum class UBCC_OuterGrantType {
-    GlobalGrantShared,
+    SplitRequired=-3,
+    GlobalGrantShared=0,
     GlobalGrantExclusive,
     GlobalGrantModified
 };
@@ -157,6 +162,7 @@ enum class ResidentOpKind : uint8_t {
     Writeback,   // processWriteback
     Evict,       // processEvict
     WritebackPrepare, // resident metadata only; wire request owns persistence
+    Atomic,
 };
 
 using MESIState = UBCCMESIState;
@@ -169,7 +175,8 @@ enum class OpType {
     INVALIDATE,        // Invalidate sharers before upgrading to unique
     NAIVE_EVICT_INVALIDATE, // Invalidate resident victim before removing it
     GRANT_HANDSHAKE,   // Grant commit pending Clear from requester
-    UPGRADE_PENDING    // Local upgrade four-message handshake in progress
+    UPGRADE_PENDING,   // Local upgrade four-message handshake in progress
+    ATOMIC,
 };
 
 enum class OpStage {
@@ -316,8 +323,10 @@ class UBCCController
         // Upgrade-specific replay fields (valid for opKind==Upgrade)
         int         upgradeDesiredPerm;   // 0=Shared, 1=Unique
         UBCC_UpgradeCause upgradeCause;   // Cause enumeration
+        CoherenceMessage upgradeRequest; // Exact original wire order envelope
         // Writeback-specific replay field (valid for opKind==Writeback)
         bool        wbKeepAsClean;        // keepAsClean flag
+        CoherenceMessage atomicRequest;
 
         PendingRequester()
             : node(-1), socket(-1), opKind(ResidentOpKind::Read),
@@ -363,6 +372,46 @@ class UBCCController
     void markPeerPlaneExited(int node_id, int socket_id);
 
     void wakeup();
+    void processAtomicRequest(const CoherenceMessage &request);
+    bool processAtomicAck(const CoherenceMessage &ack);
+    void processReservationRelease(const CoherenceMessage &request);
+    bool processAtomicChild(const CoherenceMessage &response);
+    bool acceptOuterOrder(const CoherenceMessage &request) {
+        return _homeOrder.accept(request, _host ? _host->hostCurrentTick() : 0);
+    }
+    void completeOuterOrder(const CoherenceMessage &request) { _homeOrder.complete(request); }
+    bool outerOrderCompleted(const CoherenceMessage &request) const { return _homeOrder.completed(request); }
+    bool splitReadKnown(const CoherenceMessage &request) const { return _homeOrder.splitReadKnown(request); }
+    bool rememberSplitRead(const CoherenceMessage &request) { return _homeOrder.rememberSplitRead(request); }
+    bool splitUpgradeParentKnown(const CoherenceMessage &request) const { return _homeOrder.splitUpgradeParentKnown(request); }
+    bool readAfterSatisfied(const CoherenceMessage &request) const { return _homeOrder.readAfterSatisfied(request); }
+    bool readDataConsumed(const CoherenceMessage &request) const {
+        return completedReadIdentityContains(request.h.homeLinePa,request.h.requesterNode,
+                                             request.h.srcSocket,request.h.reqId);
+    }
+    bool satisfyReadAfter(const CoherenceMessage &request) { return _homeOrder.satisfyReadAfter(request); }
+    uint64_t upgradeGrantEpoch(uint64_t line) const {
+        auto i=_outstandingReqs.find(line);
+        return i!=_outstandingReqs.end() && i->second.opType==OpType::UPGRADE_PENDING ? i->second.reservedEpoch : 0;
+    }
+    bool replayOuterUpgradeReject(const CoherenceMessage &request, CoherenceMessage &response) const;
+    void finishOuterUpgradeReject(const CoherenceMessage &request, CoherenceMessage &response);
+    bool ownsOuterUpgradeAttempt(uint64_t line, int node, int socket,
+                                 uint64_t epoch, uint64_t reqId) const;
+    void stampOuterResponse(CoherenceMessage &response) const {
+        response.h.order = _homeOrder.stampForResponse(response);
+    }
+    bool replayTestOnlyClearReceipt(const CoherenceMessage &request,
+                                   CoherenceMessage &response) const;
+    void rememberTestOnlyClearReceipt(const CoherenceMessage &request,
+                                     const CoherenceMessage &response);
+    bool processOuterFence(const CoherenceMessage &request);
+    void pumpOuterFences();
+    cc::order::HomeOrder::Snapshot outerOrderSnapshot() const {
+        return _homeOrder.snapshot(_host ? _host->hostCurrentTick() : 0);
+    }
+    std::string outerOrderResponsibilities() const;
+    std::string responsibilitySnapshot(bool final = false) const;
 
     void setHost(UBCCHostIf *host) { _host = host; }
     void setOutbound(UBCCOutboundIf *outbound) { _outbound = outbound; }
@@ -442,7 +491,7 @@ class UBCCController
         int *outRecallOwnerNode = nullptr,
         GrantDataSource *outDataSource = nullptr,
         uint64_t *outAuthEpoch = nullptr,
-        uint64_t *outGrantEpoch = nullptr);
+        uint64_t *outGrantEpoch = nullptr, const CoherenceMessage *wireRequest = nullptr);
 
     // ---- v4: Local Upgrade Management (§4.1.4) ----
     /**
@@ -471,7 +520,7 @@ class UBCCController
         int desiredPerm, UBCC_UpgradeCause cause,
         bool* outNotSharer = nullptr,
         bool* outDeferred = nullptr,
-        int requesterSocket = -1);
+        int requesterSocket = -1, const CoherenceMessage *wireRequest = nullptr);
 
     /**
      * Process an OuterUpgradeDone from a requester that completed local upgrade.
@@ -486,7 +535,7 @@ class UBCCController
      */
     bool processOuterUpgradeDone(
         uint64_t line_pa, int requesterNode,
-        uint64_t epoch, uint64_t reqId);
+        uint64_t epoch, uint64_t reqId, int requesterSocket = -1);
 
     // ---- v4: Clear / ClearAck (§3.5) ----
     /**
@@ -502,7 +551,7 @@ class UBCCController
      */
     bool processClear(
         uint64_t line_pa, int srcNode,
-        uint64_t epoch, uint64_t reqId);
+        uint64_t epoch, uint64_t reqId, int requesterSocket = -1);
 
     bool copyOutstandingGrantData(uint64_t line_pa, DataBlock &outBlk) const;
 
@@ -816,6 +865,53 @@ class UBCCController
     const ResidentDir& directory() const { return _directory; }
 
    private:
+    cc::order::HomeOrder _homeOrder;
+    enum class AtomicStage { WaitPrior, Invalidating, AcquireLatest, RevokeWrite, Publish, Commit };
+    struct AtomicContext {
+        AtomicLiveness::Parent admission;
+        // Ownership acquired at continuation admission is independent of the
+        // later reservation validation (which can fail after waiting for IO).
+        AtomicKey ownedTurn;
+        bool ownsTurn = false;
+        bool cancelPending = false;
+        CoherenceMessage request;
+        AtomicStage stage = AtomicStage::WaitPrior;
+        uint64_t predecessor = 0, reserved = 0, pendingMask = 0;
+        int owner = -1;
+        bool ioPending = false, dataReady = false, evaluated = false;
+        bool dataVisible = false, ownerReleased = false, frozen = false;
+        uint64_t executeAfter = 0;
+        std::array<uint8_t,64> data{};
+        std::map<int,CoherenceMessage> children;
+        ValidatedClaim claim;
+        UBAtomicRespBody result;
+    };
+    std::map<uint64_t,AtomicContext> _atomics;
+    std::map<uint64_t,std::deque<CoherenceMessage>> _atomicWaiting;
+    std::map<uint64_t,std::map<uint64_t,CoherenceMessage>> _atomicRevokes;
+    std::set<AtomicKey> _atomicPublishBusyInjected;
+    AtomicReplay _atomicReplay;
+    AtomicReservation _atomicReservations;
+    AtomicLiveness _atomicLiveness;
+    std::set<AtomicKey> _atomicCancelled;
+    uint64_t _llCommits=0, _scAttempts=0, _scSuccess=0, _writeCommits=0, _atomicReplays=0;
+    uint64_t _revokeWrite=0, _revokePermission=0, _revokeOwner=0, _revokeExpiry=0;
+    uint64_t _atomicChildId = 1ULL << 62;
+    uint64_t _atomicEventSeq = 0;
+    void advanceAtomic(uint64_t line);
+    void commitAtomic(uint64_t line);
+    void respondAtomic(const CoherenceMessage &, const UBAtomicRespBody &);
+    void atomicEvent(const char *, const AtomicContext &);
+    void revokeAtomicReservations(uint64_t line);
+    void sendReservationRevoke(const ReservationToken &token, const char *reason);
+    void selectAtomic(uint64_t line);
+    // Payload owner for non-atomic FIFO tickets. Never rely on wire retries
+    // to consume a kind=1/2 ticket.
+    std::map<uint64_t,std::map<std::pair<AtomicKey,uint8_t>,PendingRequester>> _fairRequests;
+    std::set<uint64_t> _fairReplayActive;
+    bool retainFairRequest(uint64_t line,const PendingRequester &request,uint8_t kind);
+    void serviceFairRequests(uint64_t line);
+    void expireAtomicReservations();
     const int _nodeId;
     int _socketId;                // v4-dual-socket
     int _numSockets = 1;
@@ -1146,6 +1242,16 @@ public:
 
     // Per-PA commit counter: warns on double-commit
     std::map<uint64_t, int> _commitCount;
+
+    // TEST-ONLY accepted wire receipts, independent of retired HomeOrder reads.
+    // One bounded receipt per line/requester route, never a fabricated ACK.
+    struct TestOnlyClearReceipt {
+        CoherenceMessage request;
+        CoherenceMessage response;
+    };
+    std::map<std::tuple<uint64_t, uint16_t, uint16_t>, TestOnlyClearReceipt>
+        _testOnlyClearReceipts;
+    std::deque<std::tuple<uint64_t, uint16_t, uint16_t>> _testOnlyClearReceiptFifo;
 
     // Tombstone replay counter (warning-level)
     uint64_t _tombstoneReplayCount;

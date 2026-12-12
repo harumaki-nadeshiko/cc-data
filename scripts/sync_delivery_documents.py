@@ -208,13 +208,15 @@ def inline_runs(text, **run_options):
 
 
 def paragraph(text="", style=None, bold=False, mono=False, indent=0,
-              first_line=0, center=False, keep_next=False,
+              first_line=0, center=False, align_left=False, keep_next=False,
               protect_tail=False):
     props = (f'<w:pStyle w:val="{style}"/>' if style else "")
     if indent or first_line:
         props += f'<w:ind w:left="{indent}" w:firstLine="{first_line}"/>'
     if center:
         props += '<w:jc w:val="center"/>'
+    elif align_left:
+        props += '<w:jc w:val="left"/>'
     if keep_next:
         props += '<w:keepNext/>'
     heading = bool(style and (style == "Title" or style.startswith("Heading")))
@@ -420,6 +422,16 @@ def page_break():
     return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
 
 
+def toc_field():
+    """Emit a native Word TOC field covering heading levels 1 through 3."""
+    return ('<w:p><w:pPr><w:spacing w:before="120" w:after="120"/></w:pPr>'
+            '<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>'
+            '<w:r><w:instrText xml:space="preserve"> TOC \\o "1-3" \\h \\z \\u </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            '<w:r><w:t>更新目录以显示三级标题</w:t></w:r>'
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>')
+
+
 def convert_markdown(text, md_path):
     lines = text.splitlines()
     output = []
@@ -438,6 +450,10 @@ def convert_markdown(text, md_path):
             output.append(page_break())
             cover_open = False
             last_body_paragraph = None
+            index += 1
+            continue
+        if line.strip() == "<!-- WORD_TOC -->":
+            output.append(toc_field())
             index += 1
             continue
         width_directive = TABLE_WIDTH_DIRECTIVE.fullmatch(line.strip())
@@ -509,7 +525,7 @@ def convert_markdown(text, md_path):
                 if not all(re.fullmatch(r":?-{3,}:?", item) for item in cells):
                     rows.append(cells)
                 index += 1
-            compact = "术语表" in current_heading
+            compact = "术语表" in current_heading or current_heading == "术语与缩略语"
             if compact:
                 rows = compact_glossary_rows(rows)
             output.append(table(rows, compact=compact,
@@ -528,7 +544,15 @@ def convert_markdown(text, md_path):
         if heading:
             value = plain(heading.group(2))
             current_heading = value
-            style = "Title" if first_heading else f"Heading{min(len(heading.group(1)), 3)}"
+            # The document title uses Markdown #; chapters start at ##.
+            # Also accept legacy ### 2.3.1 headings as third-level headings.
+            number = re.match(r"(?:\d+|[A-Z])(?:\.\d+)+", value)
+            level = min(len(heading.group(1)) - 1, 3)
+            if number:
+                level = min(number.group(0).count(".") + 1, 3)
+            style = "Title" if first_heading else f"Heading{max(1, level)}"
+            if value == "目录":
+                style = "TOCHeading"
             if not first_heading and cover_open:
                 output.append(page_break())
                 cover_open = False
@@ -572,6 +596,8 @@ def convert_markdown(text, md_path):
                 value += separator + following
                 index += 1
             options = {"first_line": 420, "protect_tail": True}
+            if current_heading and "参考文献" in current_heading:
+                options["align_left"] = True
             output.append(paragraph(value, **options))
             last_body_paragraph = (len(output) - 1, value, options)
         index += 1
@@ -584,6 +610,7 @@ def convert_markdown(text, md_path):
 def styles():
     return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:style w:type="paragraph" w:styleId="TOCHeading"><w:name w:val="TOC Heading"/><w:basedOn w:val="Title"/><w:pPr><w:jc w:val="left"/><w:outlineLvl w:val="9"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:widowControl/><w:kinsoku/><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/><w:jc w:val="both"/></w:pPr><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Microsoft YaHei" w:cs="Calibri"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:spacing w:before="240" w:after="180" w:line="480" w:lineRule="exact"/><w:keepNext/></w:pPr><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="SimHei" w:cs="Calibri"/><w:b/><w:color w:val="17365D"/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80" w:line="400" w:lineRule="exact"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="SimHei" w:cs="Calibri"/><w:b/><w:color w:val="17365D"/><w:sz w:val="30"/></w:rPr></w:style>
@@ -670,19 +697,23 @@ def embedded_hash(docx_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--output-dir", type=Path,
+                        help="Write versioned deliverables here without changing the pair manifest")
+    parser.add_argument("--version", default="v3_2")
     args = parser.parse_args()
     entries = []
     errors = []
-    for relative in PAIRS:
+    for document_number, relative in enumerate(PAIRS, 1):
         md_path = ROOT / relative
-        docx_path = md_path.with_suffix(".docx")
+        docx_path = (args.output_dir / f"deliverable{document_number}_{args.version}.docx"
+                     if args.output_dir else md_path.with_suffix(".docx"))
         expected = sha256(md_path)
         if args.check:
             if embedded_hash(docx_path) != expected:
                 errors.append(f"out of sync: {relative}")
         else:
             build_docx(md_path, docx_path)
-        entries.append({"markdown": relative, "docx": str(docx_path.relative_to(ROOT)),
+        entries.append({"markdown": relative, "docx": str(docx_path) if args.output_dir else str(docx_path.relative_to(ROOT)),
                         "markdown_sha256": expected,
                         "docx_sha256": sha256(docx_path) if docx_path.exists() else None,
                         "embedded_source_sha256": embedded_hash(docx_path)})
@@ -692,8 +723,9 @@ def main():
     if args.check:
         print(f"delivery document pairs synchronized: {len(entries)}")
         return 0
-    MANIFEST.write_text(json.dumps({"schema_version": 1, "pairs": entries},
-                                   indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if not args.output_dir:
+        MANIFEST.write_text(json.dumps({"schema_version": 1, "pairs": entries},
+                                       indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"generated delivery document pairs: {len(entries)}")
     return 0
 

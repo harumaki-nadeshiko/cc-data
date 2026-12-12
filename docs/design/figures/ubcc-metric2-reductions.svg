@@ -50,7 +50,7 @@ L 0 3.5
       </g>
      </g>
      <g id="text_1">
-      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="86.070584" y="245.238281" transform="rotate(-0 86.070584 245.238281)">TC135</text>
+      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="86.070584" y="245.238281" transform="rotate(-0 86.070584 245.238281)">LAT1</text>
      </g>
     </g>
     <g id="xtick_2">
@@ -60,7 +60,7 @@ L 0 3.5
       </g>
      </g>
      <g id="text_2">
-      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="158.193721" y="245.238281" transform="rotate(-0 158.193721 245.238281)">TC136</text>
+      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="158.193721" y="245.238281" transform="rotate(-0 158.193721 245.238281)">LAT2</text>
      </g>
     </g>
     <g id="xtick_3">
@@ -70,7 +70,7 @@ L 0 3.5
       </g>
      </g>
      <g id="text_3">
-      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="230.316858" y="245.238281" transform="rotate(-0 230.316858 245.238281)">TC137</text>
+      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="230.316858" y="245.238281" transform="rotate(-0 230.316858 245.238281)">LAT3</text>
      </g>
     </g>
     <g id="xtick_4">
@@ -80,7 +80,7 @@ L 0 3.5
       </g>
      </g>
      <g id="text_4">
-      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="302.439995" y="245.238281" transform="rotate(-0 302.439995 245.238281)">TC138</text>
+      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="302.439995" y="245.238281" transform="rotate(-0 302.439995 245.238281)">LAT4</text>
      </g>
     </g>
     <g id="xtick_5">
@@ -90,7 +90,7 @@ L 0 3.5
       </g>
      </g>
      <g id="text_5">
-      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="374.563132" y="245.238281" transform="rotate(-0 374.563132 245.238281)">TC139</text>
+      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="374.563132" y="245.238281" transform="rotate(-0 374.563132 245.238281)">LAT5</text>
      </g>
     </g>
     <g id="xtick_6">
@@ -100,7 +100,7 @@ L 0 3.5
       </g>
      </g>
      <g id="text_6">
-      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="446.686269" y="245.238281" transform="rotate(-0 446.686269 245.238281)">TC217</text>
+      <text style="font: 11px 'Microsoft YaHei'; text-anchor: middle" x="446.686269" y="245.238281" transform="rotate(-0 446.686269 245.238281)">LAT7</text>
      </g>
     </g>
    </g>

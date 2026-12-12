@@ -1,4 +1,5 @@
 #include "BackstoreHostH64.hh"
+#include <sstream>
 #include "BackstoreSchemaH64.hh"
 
 #include <cstdio>
@@ -10,6 +11,21 @@
 #include "framework/iface/Log.hh"
 
 namespace cc { namespace glob {
+std::string BackstoreHostH64::snapshotPending() const {
+    std::ostringstream o;size_t slots=0,buckets=0;
+    for(int i=0;i<kMaxSlots;++i) {
+        const auto &s=_slots[i];if(s.state==SlotState::Free)continue;++slots;
+        o<<"{\"collection\":\"slots\",\"slot\":"<<i<<",\"pa\":"<<s.linePa<<",\"epoch\":"<<s.snapshotEpoch<<",\"kind\":"<<unsigned(s.op)<<",\"phase\":"<<unsigned(s.state)<<",\"owner\":\"BackstoreHostH64\",\"unavailable_reason\":\"internal metadata slot has no outer reqId\"}\n";
+    }
+    for(int i=0;i<kMaxActiveBucketStates;++i) {
+        const auto &s=_bucketStates[i];if(!s.valid)continue;++buckets;
+        o<<"{\"collection\":\"bucketStates\",\"bucket\":"<<s.flatIdx<<",\"locked\":"<<s.locked<<",\"waiters\":[";
+        for(int j=0;j<s.waiterCount;++j){if(j)o<<',';const auto &w=s.waiters[(s.waiterHead+j)%kMaxWaitersPerBucket];o<<"{\"slot\":"<<w.slotIdx<<",\"arrivalSeq\":"<<w.arrivalSeq<<'}';}o<<"]}\n";
+    }
+    for(int j=0;j<_rmwCreditCount;++j){int i=_rmwCreditWaiters[(_rmwCreditHead+j)%kMaxSlots];o<<"{\"collection\":\"rmwCreditWaiters\",\"slot\":"<<i<<",\"pa\":"<<_slots[i].linePa<<",\"owner\":\"BackstoreHostH64\",\"phase\":\"WAIT_RMW_CREDIT\"}\n";}
+    auto summary=[&](const char *n,size_t count){o<<"{\"collection\":\""<<n<<"\",\"total\":"<<count<<",\"emitted\":"<<count<<",\"truncated\":0}\n";};
+    summary("slots",slots);summary("bucketStates",buckets);summary("rmwCreditWaiters",_rmwCreditCount);return o.str();
+}
 
 BackstoreHostH64::BackstoreHostH64(const H64HostConfig& cfg, MetaRNFClientIF* metaRNF)
     : _cfg(cfg), _metaRNF(metaRNF)

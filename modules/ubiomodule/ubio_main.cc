@@ -1,3 +1,4 @@
+#include "protocol/P6Snapshot.hh"
 /**
  * Standalone UBIO with real UBCCController.
  *
@@ -11,7 +12,11 @@
 #include "framework/iface/Log.hh"
 #include "protocol/TracePerfPolicy.hh"
 #include "protocol/NodeAddressMap.hh"
+#include "configs/DsmSegment.hh"
+#include "protocol/TestOnlyOrderDelivery.hh"
+#include "protocol/TestOnlyOrderFaults.hh"
 #include "modules/ubiomodule/UBCCController.hh"
+#include "modules/ubiomodule/UpgradeWire.hh"
 #include "modules/ubiomodule/BackstoreSchemaA.hh"
 #include "modules/ubiomodule/BackstoreSchemaC.hh"
 #include "modules/ubiomodule/BackstoreHostH64.hh"
@@ -30,6 +35,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -105,6 +111,10 @@ isUbccIngress(CoherenceMessageType t)
       case CoherenceMessageType::HAPermissionReq:
       case CoherenceMessageType::HAPermissionAck:
       case CoherenceMessageType::HAPresenceProbeResp:
+      case CoherenceMessageType::AtomicReq:
+      case CoherenceMessageType::AtomicAck:
+      case CoherenceMessageType::ReservationReleaseReq:
+      case CoherenceMessageType::OuterFenceReq:
         return true;
       default:
         return false;
@@ -127,6 +137,11 @@ isGem5Ingress(CoherenceMessageType t)
       case CoherenceMessageType::QueryLineMetaResp:
       case CoherenceMessageType::HAPermissionResp:
       case CoherenceMessageType::HAPresenceProbeReq:
+      case CoherenceMessageType::AtomicResp:
+      case CoherenceMessageType::ReservationReleaseResp:
+      case CoherenceMessageType::OuterFenceResp:
+      case CoherenceMessageType::AtomicAck:
+      case CoherenceMessageType::HAPermissionAck:
         return true;
       default:
         return false;
@@ -239,6 +254,18 @@ parseMsgTypeName(const std::string &s, CoherenceMessageType &type,
         {"ReadResp", CoherenceMessageType::ReadResp},
         {"RecallReq", CoherenceMessageType::RecallReq},
         {"RecallResp", CoherenceMessageType::RecallResp},
+        {"AtomicReq", CoherenceMessageType::AtomicReq},
+        {"AtomicResp", CoherenceMessageType::AtomicResp},
+        {"AtomicAck", CoherenceMessageType::AtomicAck},
+        {"OuterFenceReq", CoherenceMessageType::OuterFenceReq},
+        {"OuterFenceResp", CoherenceMessageType::OuterFenceResp},
+        {"ReservationReleaseReq", CoherenceMessageType::ReservationReleaseReq},
+        {"ReservationReleaseResp", CoherenceMessageType::ReservationReleaseResp},
+        {"HAPermissionReq", CoherenceMessageType::HAPermissionReq},
+        {"HAPermissionResp", CoherenceMessageType::HAPermissionResp},
+        {"HAPermissionAck", CoherenceMessageType::HAPermissionAck},
+        {"HAPresenceProbeReq", CoherenceMessageType::HAPresenceProbeReq},
+        {"HAPresenceProbeResp", CoherenceMessageType::HAPresenceProbeResp},
         {"InvalidateReq", CoherenceMessageType::InvalidateReq},
         {"InvalidateAck", CoherenceMessageType::InvalidateAck},
         {"WritebackReq", CoherenceMessageType::WritebackReq},
@@ -353,6 +380,177 @@ peerExitNonce(int node, int socket)
 }
 
 std::vector<UbioFaultRule> g_faultRules;
+struct OrderInjection {
+    uint64_t round = 0, argument = 0, delay = 20000001;
+    uint32_t node = 0, cpu = 0;
+    uint64_t session = 0;
+    uint64_t epoch = 0, generation = 0;
+    uint32_t context = 0;
+    bool publication = false;
+    CoherenceMessageType wire = CoherenceMessageType::ReadReq;
+    bool wireDelay = false, dropAck = false;
+    bool closed = false;
+    uint16_t requesterSocket = 0;
+    bool bound = false;
+    uint64_t targetSeq = 0, targetGeneration = 0, targetReq = 0, targetMask = 0;
+};
+static std::deque<OrderInjection> g_orderInjections;
+using OrderInjectionStream = std::tuple<uint16_t, uint16_t, uint64_t, uint32_t, uint32_t>;
+using OrderInjectionKey = std::tuple<OrderInjectionStream, uint64_t>;
+struct OrderInjectionRecord { uint64_t through = 0, argument = 0, round = 0, epoch = 0; bool accepted = false, closed = false; };
+static std::map<OrderInjectionKey, OrderInjectionRecord> g_orderInjectionRetired;
+static std::map<OrderInjectionStream, OrderInjectionRecord> g_orderInjectionWatermark;
+static cc::testonly::Delivery *g_testDelivery = nullptr;
+static uint64_t *g_testObservations = nullptr;
+
+void initTestOnlyDelivery(uint64_t session)
+{
+    if (!cc::testonly::enabled() || g_testDelivery) return;
+    const char *ipc = std::getenv("E2E_IPC_DIR");
+    const char *n = std::getenv("M1_NUM_NODES");
+    if (!ipc || !n) return;
+    const unsigned nodes = std::strtoul(n, nullptr, 0);
+    g_testDelivery = cc::testonly::mapDelivery(ipc, session, nodes);
+    const auto path = std::string(ipc) + "/order-observation-" + std::to_string(session);
+    const int fd = ::open(path.c_str(), O_RDWR);
+    if (fd < 0) return;
+    void *p = ::mmap(nullptr, nodes * 4 * 2 * sizeof(uint64_t),
+                     PROT_READ, MAP_SHARED, fd, 0);
+    ::close(fd);
+    if (p != MAP_FAILED) g_testObservations = static_cast<uint64_t *>(p);
+}
+
+bool matchesOrderInjection(const OrderInjection &injection, const cc::order::Stamp &order,
+                           uint64_t pa = 0)
+{
+    if (!order.seq || cc::order::injectionEpoch(order) != injection.epoch ||
+        order.stream.session != injection.session || order.stream.cpu != injection.cpu ||
+        order.stream.context != injection.context || order.stream.generation < injection.generation)
+        return false;
+    const auto line = pa & 0x7ffffc0ULL;
+    return !pa || ((injection.argument & 0x100) ?
+        (line == 0x280000 || line == 0x281000) :
+        line == cc::testonly::targetOffset(injection.argument));
+}
+
+bool armOrderInjection(const CoherenceMessage &request, int node, int socket,
+                       uint64_t tick, CoherenceMessage &response, bool haMode = false)
+{
+    if (!(request.h.flags & CFLAG_ORDER_INJECT)) return false;
+    const auto &b = request.b.outerFenceReq;
+    const auto &stream = b.fence.stream;
+    response.h = request.h;
+    response.h.type = CoherenceMessageType::OuterFenceResp;
+    response.h.srcNode = node; response.h.srcSocket = socket;
+    response.h.dstNode = request.h.srcNode; response.h.dstSocket = request.h.srcSocket;
+    response.b.outerFenceResp = UBOuterFenceRespBody{};
+    response.b.outerFenceResp.fence = b.fence;
+    const OrderInjectionStream base{request.h.srcNode, request.h.srcSocket, stream.session,
+                                   stream.cpu, stream.context};
+    const uint64_t epoch = b.retireThrough;
+    const OrderInjectionKey key{base, epoch};
+    // A close is an explicit requester receipt emitted after fence RETURN.
+    // Never expire on a tick, generation advance, or next ARM.
+    if (b.reserved[0] == 1 && b.fence.id == UINT64_MAX) {
+        const auto armed = g_orderInjectionRetired.find(key);
+        if (b.reserved[1] != 1 || armed == g_orderInjectionRetired.end() ||
+            !armed->second.accepted || armed->second.round != b.fence.cut ||
+            armed->second.argument != b.acceptedCount) return true;
+        for (auto &i : g_orderInjections) {
+            if (i.session != stream.session || i.node != request.h.srcNode ||
+                i.cpu != stream.cpu || i.context != stream.context || i.epoch != epoch ||
+                i.round != b.fence.cut || i.generation != stream.generation) continue;
+            // The completed round proves this entry may be expired, but a real
+            // target ACK can still arrive until the next round's ARM. Keep it
+            // live for that window; expiry is emitted only when a newer round
+            // actually begins.
+            i.closed = true;
+        }
+        g_orderInjectionRetired.erase(key);
+        auto last = g_orderInjectionWatermark.find(base);
+        if (last != g_orderInjectionWatermark.end() && last->second.epoch == epoch)
+            last->second.closed = true;
+        response.b.outerFenceResp.accepted = 1;
+        return true;
+    }
+    auto previous = g_orderInjectionRetired.find(key);
+    if (previous != g_orderInjectionRetired.end() && request.h.reqId <= previous->second.through) {
+        response.b.outerFenceResp.accepted = previous->second.accepted &&
+            previous->second.argument == b.acceptedCount && previous->second.round == b.fence.cut;
+        return true;
+    }
+    // A newer ARM proves every earlier round-scoped entry that already saw its
+    // own fence RETURN is armed-not-triggered. Never expire a live round.
+    for (auto i = g_orderInjections.begin(); i != g_orderInjections.end();) {
+        if (!i->closed || i->round >= b.fence.cut || i->session != stream.session ||
+            i->node != request.h.srcNode || i->cpu != stream.cpu ||
+            i->context != stream.context) {
+            ++i; continue;
+        }
+        LogInfo("UBIO", "[ORDER-INJECT] phase=EXPIRED home={}:{} session={} node={} cpu={} "
+            "round={} argument={} epoch={} afterReturn=1 reason=armed-not-triggered tick={}",
+            node, socket, i->session, i->node, i->cpu, i->round, i->argument, i->epoch, tick);
+        i = g_orderInjections.erase(i);
+    }
+    OrderInjection injection;
+    injection.round = b.fence.cut; injection.argument = b.acceptedCount;
+    injection.node = request.h.srcNode; injection.cpu = stream.cpu; injection.session = stream.session;
+    injection.context = stream.context; injection.generation = stream.generation; injection.epoch = epoch;
+    injection.requesterSocket = request.h.srcSocket;
+    initTestOnlyDelivery(stream.session);
+    const auto argument = b.acceptedCount;
+    const unsigned profile = unsigned((argument >> 4) & 15);
+    const unsigned capacity = unsigned(argument & 15);
+    const auto last = g_orderInjectionWatermark.find(base);
+    const bool fresh = last == g_orderInjectionWatermark.end() ||
+        (epoch > last->second.epoch && last->second.closed);
+    // Fresh reqId for the same active epoch/config is an idempotent ARM too.
+    if (previous != g_orderInjectionRetired.end() && previous->second.accepted &&
+        previous->second.argument == argument && previous->second.round == b.fence.cut) {
+        previous->second.through = request.h.reqId;
+        response.b.outerFenceResp.accepted = 1;
+        return true;
+    }
+    const bool valid = fresh && epoch && b.version == 1 && request.h.reqId && !b.fence.id &&
+        !b.terminalEvidence && ((argument >= 1 && argument <= 4) ||
+        ((argument & ~uint64_t{0x1ff}) == 0 && (argument & 0x100) && profile <= 2 &&
+         (capacity == 0 || capacity == 1 || capacity == 2)));
+    if (!valid || g_orderInjections.size() >= 256 ||
+        (previous == g_orderInjectionRetired.end() && g_orderInjectionRetired.size() >= 256) ||
+        (last == g_orderInjectionWatermark.end() && g_orderInjectionWatermark.size() >= 256)) {
+        if (g_orderInjectionRetired.size() < 256)
+            g_orderInjectionRetired[key] = {request.h.reqId, argument, b.fence.cut, epoch, false, false};
+        LogInfo("UBIO", "[ORDER-INJECT] phase=REJECTED home={}:{} session={} node={} cpu={} "
+            "round={} argument={} epoch={} reqId={} depth={} reason=perturbation-not-armed tick={}",
+            node, socket, stream.session, request.h.srcNode, stream.cpu, b.fence.cut,
+            argument, epoch, request.h.reqId, g_orderInjections.size(), tick);
+        return true;
+    }
+    if (argument == 1) injection.publication = true;
+    if (argument == 2) { injection.wireDelay = true; injection.wire = CoherenceMessageType::InvalidateAck; }
+    if (argument == 3) { injection.wireDelay = true; injection.wire = CoherenceMessageType::ClearReq; }
+    if (argument == 4) {
+        injection.wireDelay = true;
+        // Both protocols have a real requester-install completion: HA names it
+        // InstallAck, UBCC names it Clear. Do not synthesize an HA packet in UBCC.
+        injection.wire = haMode ? CoherenceMessageType::HAPermissionAck : CoherenceMessageType::ClearReq;
+    }
+    if (argument & 0x100) {
+        if (profile == 1) { injection.wireDelay = true; injection.wire = CoherenceMessageType::WritebackReq; }
+        if (profile == 2) injection.dropAck = true;
+    }
+    // Per-PE protocol control IDs are monotonic. Retain one compact dedupe
+    // watermark per live PE/session instead of one entry per injection round.
+    g_orderInjectionRetired[key] = {request.h.reqId, argument, b.fence.cut, epoch, true, false};
+    g_orderInjectionWatermark[base] = g_orderInjectionRetired[key];
+    if (injection.publication || injection.wireDelay || injection.dropAck)
+        g_orderInjections.push_back(injection);
+    response.b.outerFenceResp.accepted = 1;
+    LogInfo("UBIO", "[ORDER-INJECT] phase=ARM home={}:{} tick={} session={} node={} cpu={} "
+        "round={} argument={} reqId={}", node, socket, tick, stream.session,
+        request.h.srcNode, stream.cpu, b.fence.cut, argument, request.h.reqId);
+    return true;
+}
 
 // ── Delayed message queue (3.3 reorder + 4.6 delay real) ──────────────
 struct DelayedMsg {
@@ -362,6 +560,8 @@ struct DelayedMsg {
     int faultCopies;            // copies to apply at delivery time
     std::string ruleName;       // triggering rule, retained for delivery event
     UbioFaultAction action;     // original buffered action
+    uint64_t deliveryEpoch = 0, deliveryStart = 0, arrivalTick = 0;
+    uint32_t deliveryNode = 0, deliveryCpu = 0;
 };
 static std::deque<DelayedMsg> g_delayedQueue;
 
@@ -486,6 +686,8 @@ parseFaultRules(const std::string &all, int localNode)
 void
 insertDelayed(DelayedMsg dm)
 {
+    panic_if(g_delayedQueue.size() >= 8192,
+             "fault-injection delayed queue full reqId={}", dm.coh.h.reqId);
     auto pos = std::upper_bound(
         g_delayedQueue.begin(), g_delayedQueue.end(), dm.fireTick,
         [](uint64_t fireTick, const DelayedMsg &queued) {
@@ -499,11 +701,59 @@ insertDelayed(DelayedMsg dm)
 // For Delay/Reorder actions, enqueues to g_delayedQueue and returns 0.
 int
 applyUbioFault(const CoherenceMessage &coh, int nid, uint64_t currentTick,
-               bool fromNetwork)
+                bool fromNetwork)
 {
+    // Exact retransmissions cannot bypass a held real target. One buffered
+    // original is sufficient; reliable protocol retries retain their identity.
+    if (cc::testonly::enabled()) for (const auto &d : g_delayedQueue) {
+        if (d.deliveryEpoch && coh.h.type == d.coh.h.type &&
+            coh.h.reqId == d.coh.h.reqId && coh.h.srcNode == d.coh.h.srcNode &&
+            coh.h.srcSocket == d.coh.h.srcSocket && coh.h.dstNode == d.coh.h.dstNode &&
+            coh.h.dstSocket == d.coh.h.dstSocket && coh.h.homeLinePa == d.coh.h.homeLinePa &&
+            cc::order::sameStamp(coh.h.order, d.coh.h.order) &&
+            cc::order::injectionEpoch(coh.h.order) == d.deliveryEpoch) return 0;
+    }
+    for (auto i = g_orderInjections.begin(); i != g_orderInjections.end(); ++i) {
+        if (!i->wireDelay || i->wire != coh.h.type) continue;
+        if (!matchesOrderInjection(*i, coh.h.order, coh.h.homeLinePa)) continue;
+        if (coh.h.type == CoherenceMessageType::ClearReq &&
+            (coh.h.srcNode != i->node || coh.h.srcSocket != i->requesterSocket)) continue;
+        // InvalidateAck's source is the invalidated sharer, not the requester.
+        // Its immutable parent stamp/line/reqId was bound by the real fanout.
+        if (coh.h.type == CoherenceMessageType::InvalidateAck &&
+            (coh.h.dstNode != nid || coh.h.homeNode != nid)) continue;
+        if (coh.h.type == CoherenceMessageType::InvalidateAck &&
+            (!i->bound || i->targetReq != coh.h.reqId || i->targetSeq != coh.h.order.seq ||
+             i->targetGeneration != coh.h.order.stream.generation ||
+             !(i->targetMask & (1ULL << coh.h.srcNode)))) continue;
+        const auto injection = *i;
+        g_orderInjections.erase(i);
+        const bool handshake = cc::testonly::enabled() && g_testDelivery && g_testObservations &&
+            cc::testonly::load(g_testDelivery[injection.node * 4 + injection.cpu].epoch) == injection.epoch;
+        DelayedMsg dm{handshake ? currentTick : currentTick + injection.delay,
+                     coh, fromNetwork, 1, "order-dynamic", UbioFaultAction::Delay};
+        if (handshake) {
+            dm.deliveryEpoch = injection.epoch; dm.arrivalTick = currentTick;
+            dm.deliveryNode = injection.node; dm.deliveryCpu = injection.cpu;
+            cc::testonly::store(g_testDelivery[injection.node * 4 + injection.cpu].arrived, 1);
+        }
+        insertDelayed(std::move(dm));
+        LogInfo("UBIO", "[ORDER-INJECT] phase=TRIGGER home={} session={} node={} cpu={} "
+            "round={} argument={} type={} reqId={} tick={} delay={} contextGeneration={} orderSeq={} epoch={}", nid,
+            injection.session, injection.node, injection.cpu, injection.round,
+            injection.argument, coherenceMsgTypeName(coh.h.type), coh.h.reqId,
+            currentTick, injection.delay, coh.h.order.stream.generation,
+            coh.h.order.seq, injection.epoch);
+        return 0;
+    }
     if (g_faultRules.empty()) return 1;
     int copies = 1;
     for (auto &r : g_faultRules) {
+        if (const char *selectedId = std::getenv("P6_FAULT_REQ_ID")) {
+            uint64_t parsedId = 0;
+            if (!parseUint64Field(selectedId, 0, parsedId) || parsedId != coh.h.reqId)
+                continue;
+        }
         if (r.matchCount > 0 && r.firedCount >= r.matchCount) continue;
         if (!r.matchAnyType && r.matchType != coh.h.type) continue;
         if (!r.matchAnyType && coh.h.type == CoherenceMessageType::PeerExit) {
@@ -610,6 +860,38 @@ bool
 sendCoh(Port *port, uint64_t tick, uint32_t srcModule, uint32_t dstModule,
         const CoherenceMessage &msg, bool toNetwork = false)
 {
+    const bool terminalAck = msg.h.type == CoherenceMessageType::ClearResp ||
+        msg.h.type == CoherenceMessageType::WritebackResp ||
+        (msg.h.type == CoherenceMessageType::HAPermissionResp && msg.b.haPermissionResp.status == HAStatus::Ok) ||
+        msg.h.type == CoherenceMessageType::OuterFenceResp ||
+        ((msg.h.type == CoherenceMessageType::HAPermissionAck ||
+          msg.h.type == CoherenceMessageType::AtomicAck) && (msg.h.flags & CFLAG_ACCEPTED));
+    if (terminalAck && !(msg.h.flags & CFLAG_ORDER_INJECT))
+        for (auto i = g_orderInjections.begin(); i != g_orderInjections.end(); ++i) {
+            if (!i->dropAck) continue;
+            if (!matchesOrderInjection(*i, msg.h.order, msg.h.homeLinePa)) continue;
+            const auto injection = *i;
+            g_orderInjections.erase(i);
+            LogInfo("UBIO", "[ORDER-INJECT] phase=TRIGGER action=ACK_LOSS session={} node={} cpu={} "
+                "round={} argument={} type={} reqId={} tick={}", injection.session,
+                injection.node, injection.cpu, injection.round, injection.argument,
+                coherenceMsgTypeName(msg.h.type), msg.h.reqId, tick);
+            return true;
+        }
+    static uint64_t droppedOrderAcks = 0;
+    const char *drop = std::getenv("UBIO_ORDER_DROP_ACK_COUNT");
+    if (terminalAck && !(msg.h.flags & CFLAG_ORDER_INJECT) && drop && *drop) {
+        uint64_t limit = 0;
+        panic_if(!parseUint64Field(drop, 10, limit), "invalid UBIO_ORDER_DROP_ACK_COUNT");
+        if (droppedOrderAcks < limit) {
+            ++droppedOrderAcks;
+            LogWarn("UBIO", "[UBFAULT-TRIGGER] rule=order-ack-loss action=Drop type={} "
+                "reqId={} src={} dst={} firedCount={} matchCount={} currentTick={}",
+                coherenceMsgTypeName(msg.h.type), msg.h.reqId, msg.h.srcNode,
+                msg.h.dstNode, droppedOrderAcks, limit, tick);
+            return true; // transport accepted the packet; the actual wire copy is lost
+        }
+    }
     const bool traceReadPath =
         (msg.h.type == CoherenceMessageType::ReadReq) ||
         (msg.h.type == CoherenceMessageType::ReadResp);
@@ -722,10 +1004,10 @@ struct DsmDataStore {
     // home memory, not a PA-keyed cache or metadata shadow: the physical DSM
     // offset selects its fixed 64B location. A separate valid bit prevents a
     // zero-filled unwritten line from being mistaken for stored data.
-    static constexpr size_t kSegmentBytes = 128ULL * 1024 * 1024;
+    const uint64_t kSegmentBytes = cc::config::dsmSegmentBytes();
     static constexpr size_t kLineBytes = 64;
-    static constexpr size_t kLineCount = kSegmentBytes / kLineBytes;
-    std::vector<uint8_t> data = std::vector<uint8_t>(kSegmentBytes);
+    const uint64_t kLineCount = kSegmentBytes / kLineBytes;
+    cc::config::DsmBacking data{kSegmentBytes};
     std::vector<uint8_t> valid = std::vector<uint8_t>(kLineCount, 0);
     struct PendingDataOp {
         bool valid = false;
@@ -746,6 +1028,34 @@ struct DsmDataStore {
     size_t pendingCount = 0;
     size_t pendingHighwater = 0;
     uint64_t nextSequence = 1;
+    uint64_t publicationDelays = 0;
+    bool draining = false;
+
+    uint64_t publicationFireTick(uint64_t tick, uint64_t pa, const cc::order::Stamp &order = {}) {
+        for (auto i = g_orderInjections.begin(); i != g_orderInjections.end(); ++i) {
+            if (!i->publication || !matchesOrderInjection(*i, order, pa)) continue;
+            const auto injection = *i;
+            g_orderInjections.erase(i);
+            LogInfo("UBIO", "[ORDER-INJECT] phase=TRIGGER action=PUBLICATION_DELAY session={} node={} cpu={} "
+                "round={} argument={} line=0x{:x} tick={} delay={}", injection.session,
+                injection.node, injection.cpu, injection.round, injection.argument,
+                pa, tick, injection.delay);
+            return tick + _dsmDramDelayPs + injection.delay;
+        }
+        const char *delay = std::getenv("UBIO_ORDER_PUBLISH_DELAY_TICKS");
+        if (!delay || !*delay) return tick + _dsmDramDelayPs;
+        uint64_t extra = 0, count = 1;
+        panic_if(!parseUint64Field(delay, 10, extra), "invalid UBIO_ORDER_PUBLISH_DELAY_TICKS");
+        const char *limit = std::getenv("UBIO_ORDER_PUBLISH_DELAY_COUNT");
+        panic_if(limit && *limit && !parseUint64Field(limit, 10, count),
+                 "invalid UBIO_ORDER_PUBLISH_DELAY_COUNT");
+        if (publicationDelays >= count) return tick + _dsmDramDelayPs;
+        ++publicationDelays;
+        panic_if(extra > UINT64_MAX - tick - _dsmDramDelayPs, "publication delay overflow");
+        LogInfo("UBIO", "[ORDER-INJECT] phase=PUBLICATION_DELAY line=0x{:x} tick={} "
+            "delay={} fired={} limit={}", pa, tick, extra, publicationDelays, count);
+        return tick + _dsmDramDelayPs + extra;
+    }
 
     bool enqueue(PendingDataOp op) {
         for (auto &slot : pending) {
@@ -761,11 +1071,25 @@ struct DsmDataStore {
     }
 
     void drain(uint64_t tick) {
-        for (;;) {
+        if (draining) return;
+        draining = true;
+        struct DrainGuard {
+            bool &active;
+            ~DrainGuard() { active = false; }
+        } guard{draining};
+        // Only work present at entry belongs to this dispatch. Callbacks may
+        // append same-tick work, but cannot extend this drain indefinitely.
+        const uint64_t sequenceLimit = nextSequence;
+        for (size_t budget = pendingCount; budget; --budget) {
             PendingDataOp *ready = nullptr;
             for (auto &slot : pending) {
-                if (!slot.valid || tick < slot.fireTick)
+                if (!slot.valid || slot.sequence >= sequenceLimit || tick < slot.fireTick)
                     continue;
+                bool earlierWrite = false;
+                if (slot.isWrite) for (const auto &other : pending)
+                    if (other.valid && other.isWrite && other.pa == slot.pa &&
+                        other.sequence < slot.sequence) earlierWrite = true;
+                if (earlierWrite) continue;
                 if (!ready || slot.fireTick < ready->fireTick ||
                     (slot.fireTick == ready->fireTick &&
                      slot.sequence < ready->sequence))
@@ -773,34 +1097,35 @@ struct DsmDataStore {
             }
             if (!ready) break;
             PendingDataOp &slot = *ready;
-            if (slot.delayCb) {
-                    slot.delayCb();
-            } else if (slot.isWrite) {
-                    if (slot.writeGuard && !slot.writeGuard()) {
-                        if (slot.writeCb) slot.writeCb(DsmDataStatus::IoError);
-                        slot = PendingDataOp{};
-                        --pendingCount;
+            // Release finite queue credit before invoking protocol callbacks;
+            // callbacks can enqueue successor work or reenter a drain path.
+            PendingDataOp completed = std::move(slot);
+            slot = PendingDataOp{};
+            --pendingCount;
+            if (completed.delayCb) {
+                    completed.delayCb();
+            } else if (completed.isWrite) {
+                    if (completed.writeGuard && !completed.writeGuard()) {
+                        if (completed.writeCb) completed.writeCb(DsmDataStatus::IoError);
                         continue;
                     }
-                    const size_t line = (slot.pa & (kSegmentBytes - 1)) / kLineBytes;
+                    const size_t line = (completed.pa & (kSegmentBytes - 1)) / kLineBytes;
                     uint8_t *dst = data.data() + line * kLineBytes;
                     for (size_t i = 0; i < kLineBytes; ++i)
-                        if (slot.byteMask & (uint64_t{1} << i))
-                            dst[i] = slot.buf[i];
+                        if (completed.byteMask & (uint64_t{1} << i))
+                            dst[i] = completed.buf[i];
                     valid[line] = 1;
-                    if (slot.writeCb) slot.writeCb(DsmDataStatus::Ok);
+                    if (completed.writeCb) completed.writeCb(DsmDataStatus::Ok);
             } else {
-                    const size_t line = (slot.pa & (kSegmentBytes - 1)) / kLineBytes;
-                    if (slot.readCb) {
+                    const size_t line = (completed.pa & (kSegmentBytes - 1)) / kLineBytes;
+                    if (completed.readCb) {
                         const uint8_t zero64[64] = {};
-                        slot.readCb(valid[line] ? DsmDataStatus::Ok
+                        completed.readCb(valid[line] ? DsmDataStatus::Ok
                                                  : DsmDataStatus::NotWritten,
                                      valid[line] ? data.data() + line * kLineBytes
                                                 : zero64);
                     }
             }
-            slot = PendingDataOp{};
-            --pendingCount;
         }
     }
     bool readData(uint64_t pa, uint64_t t,
@@ -820,11 +1145,12 @@ struct DsmDataStore {
     }
     // H64 async write: completion fires when data is in `data` map (visible to reads)
     bool writeDataAsync(uint64_t pa, const uint8_t *buf, uint64_t t,
-                         std::function<void(DsmDataStatus)> cb) {
+                         std::function<void(DsmDataStatus)> cb,
+                         const cc::order::Stamp &order = {}) {
         std::array<uint8_t, 64> a{};
         memcpy(a.data(), buf, 64);
         PendingDataOp op;
-        op.fireTick = t + _dsmDramDelayPs;
+        op.fireTick = publicationFireTick(t, pa, order);
         op.pa = pa;
         op.isWrite = true;
         op.byteMask = ~uint64_t{0};
@@ -838,12 +1164,13 @@ struct DsmDataStore {
 
     bool writeDataMaskedAsync(uint64_t pa, uint64_t byteMask, const uint8_t *buf,
                               uint64_t t,
-                              std::function<void(DsmDataStatus)> cb,
-                              std::function<bool()> guard = {}) {
+                               std::function<void(DsmDataStatus)> cb,
+                               std::function<bool()> guard = {},
+                               const cc::order::Stamp &order = {}) {
         if (byteMask == ~uint64_t{0})
         {
             PendingDataOp op;
-            op.fireTick = t + _dsmDramDelayPs; op.pa = pa; op.isWrite = true;
+            op.fireTick = publicationFireTick(t, pa, order); op.pa = pa; op.isWrite = true;
             op.byteMask = byteMask; op.sequence = nextSequence++;
             std::memcpy(op.buf.data(), buf, 64); op.writeCb = std::move(cb);
             op.writeGuard = std::move(guard);
@@ -852,7 +1179,7 @@ struct DsmDataStore {
         if (!byteMask)
             return false;
         PendingDataOp op;
-        op.fireTick = t + _dsmDramDelayPs;
+        op.fireTick = publicationFireTick(t, pa, order);
         op.pa = pa;
         op.isWrite = true;
         op.byteMask = byteMask;
@@ -1333,6 +1660,8 @@ struct UbioBackstoreHost : public UBCCHostIf, public UBCCOutboundIf {
         CoherenceMessage response;
     };
     std::deque<CompletedDataResponse> completedDataResponses;
+    cc::ru::AfterLedger ruAfterLedger;
+    std::map<cc::ru::Identity,CoherenceMessage> ruAfterWaiters;
     static constexpr size_t kMaxPendingDataResponses = 512;
 
     static DataTxnKey dataTxnKey(const CoherenceMessage &request) {
@@ -1360,12 +1689,18 @@ struct UbioBackstoreHost : public UBCCHostIf, public UBCCOutboundIf {
         if (dataTxnKey(a) != dataTxnKey(b)) return false;
         if (a.h.type == CoherenceMessageType::ReadReq)
             return a.b.readReq.neededPerm == b.b.readReq.neededPerm &&
+                a.b.readReq.parentReqId == b.b.readReq.parentReqId &&
+                a.b.readReq.parentEpoch == b.b.readReq.parentEpoch &&
+                a.b.readReq.phaseGeneration == b.b.readReq.phaseGeneration &&
+                a.b.readReq.after == b.b.readReq.after &&
+                cc::order::sameStamp(a.h.order,b.h.order) &&
                 ((a.h.flags ^ b.h.flags) &
                  static_cast<uint32_t>(CFLAG_WRITE_INTENT)) == 0;
         if (a.h.type != CoherenceMessageType::WritebackReq) return true;
         return a.b.writebackReq.hasData == b.b.writebackReq.hasData &&
             a.b.writebackReq.parentInvalidateReqId == b.b.writebackReq.parentInvalidateReqId &&
             a.b.writebackReq.parentInvalidateEpoch == b.b.writebackReq.parentInvalidateEpoch &&
+            a.b.writebackReq.predecessor == b.b.writebackReq.predecessor &&
             a.b.writebackReq.byteMask == b.b.writebackReq.byteMask &&
             std::memcmp(a.b.writebackReq.data, b.b.writebackReq.data, 64) == 0;
     }
@@ -1382,18 +1717,56 @@ struct UbioBackstoreHost : public UBCCHostIf, public UBCCOutboundIf {
     bool dataTxnPending(const CoherenceMessage &request) const {
         return pendingDataTxns.count(dataTxnKey(request)) != 0;
     }
+    bool waitAfter(const CoherenceMessage &request) {
+        const auto &after=request.b.readReq.after;
+        const auto &h=request.h;
+        cc::ru::Identity key{h.order.stream.session,h.homeLinePa,h.reqId,h.epoch,
+                            h.requesterNode,h.srcSocket,h.homeNode,h.homeSocket};
+        if (!after.reqId || ubcc.readAfterSatisfied(request)) return false;
+        if (ruAfterLedger.done(request.h.srcNode,request.h.homeLinePa,after) && ubcc.satisfyReadAfter(request)) {
+            ruAfterLedger.consume(request.h.srcNode,request.h.homeLinePa,after);
+            // A retransmission can beat the queued wake notification. The
+            // admitted request now owns the proof; do not strand its waiter
+            // behind the receipt that was just consumed.
+            ruAfterWaiters.erase(key);
+            return false;
+        }
+        if (ruAfterWaiters.size()<64) ruAfterWaiters.emplace(key,request);
+        return true;
+    }
+    void wakeAfter() {
+        for(auto it=ruAfterWaiters.begin();it!=ruAfterWaiters.end();) {
+            const auto &req=it->second;
+            if (ubcc.readAfterSatisfied(req)) {
+                it=ruAfterWaiters.erase(it);continue;
+            }
+            if(!ruAfterLedger.done(req.h.srcNode,req.h.homeLinePa,req.b.readReq.after)) {++it;continue;}
+            CoherenceMessage response;
+            response.h=req.h;response.h.type=CoherenceMessageType::ReadResp;
+            response.h.srcNode=nodeId;response.h.srcSocket=socketId;
+            response.h.dstNode=req.h.srcNode;response.h.dstSocket=req.h.srcSocket;response.h.flags=0;
+            response.b.readResp=UBReadRespBody{};
+            response.b.readResp.status=cc::ru::ReadStatus::RetryLater;
+            response.b.readResp.recoveryVersion=cc::ru::WireVersion;
+            if(!routeControlToTarget(response)) {++it;continue;}
+            it=ruAfterWaiters.erase(it);
+        }
+    }
 
     bool dataWritePending(uint64_t pa) const {
         return pendingDataWrites.count(pa) != 0;
     }
 
     void completeDataResponse(const DataTxnKey &key,
-                              const CoherenceMessage &request,
-                              const CoherenceMessage &response) {
+                               const CoherenceMessage &request,
+                               CoherenceMessage response) {
+        response.h.order = request.h.order;
+        // Persistence/data completion, not port admission, supplies Home proof.
+        if (request.h.type == CoherenceMessageType::WritebackReq &&
+            response.b.writebackResp.success) ubcc.completeOuterOrder(request);
         if (routeControlToTarget(response)) {
             completedDataResponses.push_back({key, request, response});
-            if (completedDataResponses.size() > kMaxPendingDataResponses)
-                completedDataResponses.pop_front();
+            pruneDataResponses();
             pendingDataTxns.erase(key);
             pendingDataRequests.erase(key);
             return;
@@ -1410,12 +1783,33 @@ struct UbioBackstoreHost : public UBCCHostIf, public UBCCOutboundIf {
                 return;
             completedDataResponses.push_back(
                 {pending.key, pending.request, pending.response});
-            if (completedDataResponses.size() > kMaxPendingDataResponses)
-                completedDataResponses.pop_front();
+            pruneDataResponses();
             pendingDataTxns.erase(pending.key);
             pendingDataRequests.erase(pending.key);
             pendingDataResponses.pop_front();
         }
+    }
+
+    void pruneDataResponses() {
+        for(auto i=completedDataResponses.begin();i!=completedDataResponses.end();)
+            if(ubcc.outerOrderCompleted(i->request) ||
+               (i->request.h.type==CoherenceMessageType::ReadReq && ubcc.readDataConsumed(i->request)))
+                i=completedDataResponses.erase(i);
+            else ++i;
+        // Preserve existing bounded writeback-response policy; only live read
+        // payloads must remain pinned until an actual matching Clear consumes them.
+        while(completedDataResponses.size()>kMaxPendingDataResponses) {
+            auto i=std::find_if(completedDataResponses.begin(),completedDataResponses.end(),
+                [](const CompletedDataResponse &r) {return r.request.h.type!=CoherenceMessageType::ReadReq;});
+            if(i==completedDataResponses.end()) break;
+            completedDataResponses.erase(i);
+        }
+    }
+    bool hasDataResponseCredit() {
+        pruneDataResponses();
+        return std::count_if(completedDataResponses.begin(),completedDataResponses.end(),
+            [](const CompletedDataResponse &r) {return r.request.h.type==CoherenceMessageType::ReadReq;})
+            +pendingDataRequests.size()<kMaxPendingDataResponses;
     }
 
     bool scheduleReadResponse(const CoherenceMessage &request,
@@ -1469,6 +1863,9 @@ struct UbioBackstoreHost : public UBCCHostIf, public UBCCOutboundIf {
             }
         }
         const DataTxnKey key = dataTxnKey(request);
+        if (request.b.writebackReq.predecessor.reqId &&
+            !ruAfterLedger.admit(request.h.srcNode,request.h.homeLinePa,request.b.writebackReq.predecessor))
+            return false;
         if (!pendingDataTxns.insert(key).second) {
             auto pending = pendingDataWrites.find(request.h.homeLinePa);
             if (pending == pendingDataWrites.end()) return true;
@@ -1551,6 +1948,11 @@ struct UbioBackstoreHost : public UBCCHostIf, public UBCCOutboundIf {
             response.h.epoch = waiter.h.epoch;
             response.h.reqId = waiter.h.reqId;
             response.b.writebackResp.success = success;
+            if(success && request.b.writebackReq.predecessor.reqId) {
+                panic_if(!ruAfterLedger.complete(request.h.srcNode,request.h.homeLinePa,
+                    request.b.writebackReq.predecessor),"missing RU predecessor receipt");
+                wakeAfter();
+            }
             if (request.h.homeLinePa == 0x14030000)
                 framework::LogDebug("UBIO", "[WB-DIAG] stage=HOME_WRITE_RESP tick={} req={} success={} flags={}", tickRef, request.h.reqId, success, response.h.flags);
             completeDataResponse(dataTxnKey(waiter), waiter, response);
@@ -1562,7 +1964,7 @@ struct UbioBackstoreHost : public UBCCHostIf, public UBCCOutboundIf {
                 request.b.writebackReq.parentInvalidateReqId,
                 request.b.writebackReq.parentInvalidateEpoch,
                 request.b.writebackReq.parentInvalidateReqId ? request.h.srcNode : -1);
-        });
+        }, request.h.order);
         if (!queued) {
             ubcc.releaseWritebackPersistence(
                 request.h.homeLinePa, persistenceRequester,
@@ -1720,9 +2122,13 @@ struct UbioBackstoreHost : public UBCCHostIf, public UBCCOutboundIf {
         return true;
     }
     bool sendGrantPush(const CoherenceMessage &msg) override {
+        // Fence has its own bounded reliable state; never consume demand grant
+        // slots or let grantTupleLive discard a rejected fence response.
+        if (msg.h.type == CoherenceMessageType::OuterFenceResp)
+            return routeControlToTarget(msg);
         CoherenceMessage push = msg;
         for (const PendingGrantRead &slot : pendingGrantReads) {
-            if (slot.active &&
+            if (slot.active && slot.push.h.type == push.h.type &&
                 slot.push.h.homeLinePa == push.h.homeLinePa &&
                 slot.push.h.requesterNode == push.h.requesterNode &&
                 slot.push.h.dstSocket == push.h.dstSocket &&
@@ -1803,7 +2209,8 @@ struct UbioBackstoreHost : public UBCCHostIf, public UBCCOutboundIf {
     void trySendPendingGrant(PendingGrantRead &slot) {
         if (!slot.active || !slot.dataReady)
             return;
-        if (!ubcc.grantTupleLive(slot.push.h.homeLinePa,
+        if (slot.push.h.type == CoherenceMessageType::ReadResp &&
+            !ubcc.grantTupleLive(slot.push.h.homeLinePa,
                                  slot.push.h.requesterNode,
                                  slot.push.h.reqId)) {
             slot.reset();
@@ -2359,8 +2766,12 @@ struct HomeVIAdapter {
         HAOperation operation = HAOperation::Read;
         uint64_t epoch = 0;
         uint64_t byteMask = 0;
+        bool fullLineValid = false;
         std::array<uint8_t, 64> data{};
         bool hasData = false;
+        bool atomic = false;
+        CoherenceMessage atomicWire;
+        CoherenceMessage orderWire;
     };
     struct WireRequestKey {
         uint16_t node = 0;
@@ -2399,12 +2810,16 @@ struct HomeVIAdapter {
     struct CompletedPermission {
         WireRequestKey key;
         uint64_t byteMask = 0;
+        bool fullLineValid = false;
         std::array<uint8_t, 64> requestData{};
         bool hasData = false;
         CoherenceMessage response;
     };
     static constexpr size_t kMaxCompletedPermissions = 256;
     std::deque<CompletedPermission> completedPermissions;
+    // TEST-ONLY receipts, minted only after real HA InstallAck acceptance.
+    std::map<std::tuple<uint64_t, uint16_t, uint16_t, uint64_t>, CoherenceMessage> completedHAClears;
+    std::deque<std::tuple<uint64_t, uint16_t, uint16_t, uint64_t>> completedHAClearFifo;
     struct PendingHAOutput {
         CoherenceMessage message;
         uint64_t internalId = 0;
@@ -2421,8 +2836,23 @@ struct HomeVIAdapter {
     static constexpr size_t kMaxCompletedHAWritebacks = 256;
     std::deque<CompletedHAWriteback> completedHAWritebacks;
     std::set<std::pair<uint64_t, uint64_t>> pendingDsmRetries;
+    struct PendingTokenRevoke { CoherenceMessage message; uint64_t parent=0, retry=0; };
+    std::map<uint64_t,PendingTokenRevoke> pendingTokenRevokes;
+    std::set<uint64_t> atomicPublishBusyInjected;
     uint64_t nextInternalReqId = 1;
     uint64_t nextControlSeq = 1;
+
+    void snapshotPending(cc::snapshot::Writer &h) const {
+        using cc::snapshot::field;
+        auto wire=[&](const CoherenceMessage &m){h.row("{\"owner\":\"HomeVIAdapter\",\"phase\":\"pending\","+field("pa",m.h.homeLinePa)+","+field("reqId",m.h.reqId)+","+field("home",m.h.homeNode)+","+field("requester",m.h.requesterNode)+","+field("kind",unsigned(m.h.type))+"}");};
+        h.collection("requests",requests,256,[&](const auto &x){wire(x.second.orderWire);});
+        h.collection("writebacks",writebacks,256,[&](const auto &x){wire(x.second.request);});
+        h.collection("pendingHAOutputs",pendingHAOutputs,512,[&](const auto &x){wire(x.message);});
+        h.collection("pendingTokenRevokes",pendingTokenRevokes,256,[&](const auto &x){wire(x.second.message);});
+        h.collection("pendingDsmRetries",pendingDsmRetries,256,[&](const auto &x){h.row("{"+field("pa",x.first)+","+field("reqId",x.second)+",\"unavailable_reason\":\"retry stores PA/internal id only\"}");});
+        h.collection("expectedResponses",expectedResponses,512,[&](const auto &x){h.row("{"+field("pa",x.first.address)+","+field("reqId",x.first.reqId)+","+field("node",x.first.node)+","+field("type",unsigned(x.first.type))+"}");});
+        h.collection("wireRequests",wireRequests,512,[&](const auto &x){h.row("{"+field("pa",x.first.address)+","+field("reqId",x.first.reqId)+","+field("node",x.first.node)+","+field("epoch",x.first.epoch)+"}");});
+    }
 
     HomeVIAdapter(cc::ha::HAController &controller, HomeVIHost &backing,
                   int nid, int sid, uint64_t &tick, size_t activeLimit)
@@ -2445,6 +2875,16 @@ struct HomeVIAdapter {
         return static_cast<uint16_t>(socketId); // Address-selected node HN.
     }
 
+    std::string traceSharers(uint64_t address) const {
+        // Overflow presence is reconstructed in transient controller state, not
+        // stored in the exact directory. Do not invent a zero bitmap or index
+        // outside that directory merely to evaluate a TRACE argument.
+        if (!ha.directory().contains(address)) return "overflow/unknown";
+        std::ostringstream text;
+        text << "0x" << std::hex << ha.directory().sharers(address);
+        return text.str();
+    }
+
     uint64_t allocInternalReqId() {
         while (!nextInternalReqId || requests.count(nextInternalReqId) ||
                writebacks.count(nextInternalReqId))
@@ -2454,21 +2894,29 @@ struct HomeVIAdapter {
 
     bool samePermissionPayload(const RequestContext &context,
                                const CoherenceMessage &msg) const {
-        const bool wireHasData = msg.b.haPermissionReq.operation == HAOperation::Write;
-        return context.byteMask == msg.b.haPermissionReq.byteMask &&
-            context.hasData == wireHasData &&
-            std::memcmp(context.data.data(), msg.b.haPermissionReq.data, 64) == 0;
+        // Recall/memory completion replaces context.data with the resolved line.
+        // A retransmission must match the immutable uploaded request, not that
+        // evolving response buffer (including for a read that fetched data).
+        const auto &original = context.orderWire.b.haPermissionReq;
+        const auto &retry = msg.b.haPermissionReq;
+        return original.operation == retry.operation &&
+            original.byteMask == retry.byteMask &&
+            std::memcmp(original.reserved, retry.reserved, sizeof(original.reserved)) == 0 &&
+            std::memcmp(original.data, retry.data, sizeof(original.data)) == 0;
     }
 
     void rememberPermission(const RequestContext &context,
-                            const CoherenceMessage &response) {
+                             const CoherenceMessage &response) {
+        if (response.b.haPermissionResp.status == HAStatus::Ok)
+            ha.rememberOuterResponse(context.orderWire, response);
         CompletedPermission done;
         done.key = {context.requesterNode, context.requesterSocket,
                     context.address, context.wireReqId,
                     context.operation, context.epoch};
         done.byteMask = context.byteMask;
-        done.requestData = context.data;
-        done.hasData = context.hasData;
+        done.fullLineValid = context.fullLineValid;
+        std::memcpy(done.requestData.data(), context.orderWire.b.haPermissionReq.data, 64);
+        done.hasData = context.operation == HAOperation::Write;
         done.response = response;
         completedPermissions.push_back(std::move(done));
         if (completedPermissions.size() > kMaxCompletedPermissions)
@@ -2494,6 +2942,10 @@ struct HomeVIAdapter {
     }
 
     void retryHAOutputs() {
+        for(auto &item:pendingTokenRevokes) {
+            auto &p=item.second;
+            if(tickRef>=p.retry && host.routeControlToTarget(p.message)) p.retry=tickRef+1000000;
+        }
         while (!pendingHAOutputs.empty()) {
             const PendingHAOutput pending = pendingHAOutputs.front();
             if (!host.routeControlToTarget(pending.message)) return;
@@ -2516,10 +2968,18 @@ struct HomeVIAdapter {
         }
     }
 
-    bool sendReliable(const CoherenceMessage &message, uint64_t internalId = 0,
+    bool sendReliable(CoherenceMessage message, uint64_t internalId = 0,
                       bool retireReject = false,
                       bool permissionResponse = false,
-                      uint64_t retireWriteback = 0) {
+                        uint64_t retireWriteback = 0) {
+        if (retireWriteback) {
+            auto wb = writebacks.find(retireWriteback);
+            if (wb != writebacks.end()) message.h.order = wb->second.request.h.order;
+        }
+        if (retireWriteback && message.b.writebackResp.success) {
+            auto wb = writebacks.find(retireWriteback);
+            if (wb != writebacks.end()) ha.rememberOuterResponse(wb->second.request, message);
+        }
         if (host.routeControlToTarget(message)) {
             if (retireWriteback) {
                 auto wb = writebacks.find(retireWriteback);
@@ -2567,6 +3027,7 @@ struct HomeVIAdapter {
 
     void sendPermissionStatus(const CoherenceMessage &request, HAStatus status) {
         CoherenceMessage response;
+        response.h.order = request.h.order;
         response.h.type = CoherenceMessageType::HAPermissionResp;
         response.h.srcNode = nodeId;
         response.h.srcSocket = socketId;
@@ -2585,13 +3046,79 @@ struct HomeVIAdapter {
     }
 
     bool handle(const CoherenceMessage &msg) {
+        ha.setAtomicTick(tickRef);
         retryHAOutputs();
         using EventKind = cc::ha::HAController::EventKind;
         const uint32_t sourceParticipant = participant(msg.h.srcNode, msg.h.srcSocket);
         switch (msg.h.type) {
+          case CoherenceMessageType::OuterFenceReq:
+            if (msg.h.flags & CFLAG_ORDER_INJECT) {
+                CoherenceMessage response;
+                armOrderInjection(msg, nodeId, socketId, tickRef, response, true);
+                panic_if(!sendReliable(response), "HA injection confirmation queue full");
+                return true;
+            }
+            ha.processOuterFence(msg);
+            return true;
+          case CoherenceMessageType::AtomicAck:
+            if (msg.h.flags & CFLAG_ACCEPTED) return false;
+            if (ha.processAtomicAck(msg) &&
+                msg.b.atomicAck.retireThrough >= msg.h.reqId) {
+                CoherenceMessage out = msg;
+                out.h.flags |= CFLAG_ACCEPTED;
+                out.h.srcNode = nodeId; out.h.srcSocket = socketId;
+                out.h.dstNode = msg.h.srcNode; out.h.dstSocket = msg.h.srcSocket;
+                panic_if(!sendReliable(out), "HA atomic ACK confirmation queue full");
+            }
+            return true;
+          case CoherenceMessageType::ReservationReleaseReq: {
+            ha.processReservationRelease(msg);
+            CoherenceMessage out=msg; out.h.type=CoherenceMessageType::ReservationReleaseResp;
+            out.h.srcNode=nodeId; out.h.srcSocket=socketId;
+            out.h.dstNode=msg.h.srcNode; out.h.dstSocket=msg.h.srcSocket;
+            sendReliable(out); drainActions(); return true;
+          }
+          case CoherenceMessageType::AtomicReq: {
+            const uint64_t id=allocInternalReqId();
+            RequestContext context;
+            context.atomic=true; context.atomicWire=msg;
+            context.orderWire=msg;
+            context.requesterNode=msg.h.srcNode; context.requesterSocket=msg.h.srcSocket;
+            context.address=msg.h.homeLinePa; context.wireReqId=msg.h.reqId;
+            context.operation=HAOperation::Write;
+            if(requests.size()>=maxActive) {
+                CoherenceMessage out; out.h=msg.h;
+                out.h.type=CoherenceMessageType::AtomicResp;
+                out.h.srcNode=nodeId; out.h.srcSocket=socketId;
+                out.h.dstNode=msg.h.srcNode; out.h.dstSocket=msg.h.srcSocket;
+                out.b.atomicResp.op=msg.b.atomicReq.op;
+                out.b.atomicResp.size=msg.b.atomicReq.size;
+                out.b.atomicResp.sessionId=msg.b.atomicReq.sessionId;
+                out.b.atomicResp.status=AtomicStatus::RetryableBusy;
+                sendReliable(out); return true;
+            }
+            requests.emplace(id,context);
+            cc::ha::HAController::Request request(msg.h.homeLinePa,sourceParticipant,
+                cc::ha::HAController::RequestKind::Atomic,id);
+            request.atomicWire=msg;
+            ha.submit(request); drainActions(); return true;
+          }
           case CoherenceMessageType::HAPermissionReq: {
+            CoherenceMessage replay;
+            if (ha.replayOuterOrder(msg, replay)) {
+                panic_if(!sendReliable(replay), "HA ordered permission replay queue full");
+                return true;
+            }
+            const auto &body = msg.b.haPermissionReq;
             if (msg.b.haPermissionReq.operation != HAOperation::Read &&
                 msg.b.haPermissionReq.operation != HAOperation::Write) {
+                sendPermissionStatus(msg, HAStatus::InvalidArgument);
+                return true;
+            }
+            if (body.reserved[0] > 1 ||
+                (body.operation == HAOperation::Read && body.reserved[0]) ||
+                std::any_of(body.reserved + 1, body.reserved + 7,
+                            [](uint8_t value) { return value != 0; })) {
                 sendPermissionStatus(msg, HAStatus::InvalidArgument);
                 return true;
             }
@@ -2602,6 +3129,7 @@ struct HomeVIAdapter {
                 if (!(done.key < wireKey) && !(wireKey < done.key)) {
                     const bool hasData = msg.b.haPermissionReq.operation == HAOperation::Write;
                     if (done.byteMask != msg.b.haPermissionReq.byteMask ||
+                        done.fullLineValid != (body.reserved[0] == 1) ||
                         done.hasData != hasData ||
                         std::memcmp(done.requestData.data(),
                                     msg.b.haPermissionReq.data, 64) != 0)
@@ -2627,6 +3155,7 @@ struct HomeVIAdapter {
             }
             const uint64_t internalId = allocInternalReqId();
             RequestContext context;
+            context.orderWire = msg;
             context.requesterNode = msg.h.srcNode;
             context.requesterSocket = msg.h.srcSocket;
             context.address = msg.h.homeLinePa;
@@ -2634,6 +3163,7 @@ struct HomeVIAdapter {
             context.operation = msg.b.haPermissionReq.operation;
             context.epoch = msg.b.haPermissionReq.permissionEpoch;
             context.byteMask = msg.b.haPermissionReq.byteMask;
+            context.fullLineValid = body.reserved[0] == 1;
             const std::array<uint8_t, 64> zeroPayload{};
             if ((context.operation == HAOperation::Read && context.byteMask != 0) ||
                 (context.operation == HAOperation::Read &&
@@ -2656,7 +3186,7 @@ struct HomeVIAdapter {
                     context.requesterNode, context.requesterSocket, nodeId,
                     socketId, context.address,
                     context.operation == HAOperation::Read ? "read" : "write");
-            const bool accepted = ha.submit({
+            cc::ha::HAController::Request orderedRequest{
                 msg.h.homeLinePa, sourceParticipant,
                 context.operation == HAOperation::Read
                     ? cc::ha::HAController::RequestKind::Read
@@ -2665,16 +3195,42 @@ struct HomeVIAdapter {
                 context.hasData
                     ? cc::ha::HAController::Payload{context.data, true}
                     : cc::ha::HAController::Payload{},
-                context.byteMask});
+                context.byteMask, context.fullLineValid};
+            orderedRequest.orderWire = msg;
+            const bool accepted = ha.submit(orderedRequest);
             (void)accepted; // a false submit emits Reject, which still needs its context
             drainActions();
             return true;
           }
+          case CoherenceMessageType::ClearReq: {
+            if (!cc::testonly::haClearStamp(msg.h.order)) return false;
+            const auto receipt = completedHAClears.find(
+                {msg.h.homeLinePa, msg.h.srcNode, msg.h.srcSocket, msg.h.reqId});
+            CoherenceMessage out = msg;
+            out.h.type = CoherenceMessageType::ClearResp;
+            out.h.srcNode = nodeId; out.h.srcSocket = socketId;
+            out.h.dstNode = msg.h.srcNode; out.h.dstSocket = msg.h.srcSocket;
+            out.b.clearResp = UBClearRespBody{};
+            out.b.clearResp.accepted = receipt != completedHAClears.end() &&
+                cc::testonly::sameClearRequest(receipt->second, msg);
+            panic_if(!sendReliable(out), "TEST-ONLY HA Clear response queue full");
+            return true;
+          }
           case CoherenceMessageType::HAPermissionAck: {
+            if (msg.h.flags & CFLAG_ACCEPTED) return false;
             uint64_t internalId = 0;
             auto expected = expectedResponses.find(responseKey(
                 CoherenceMessageType::HAPermissionAck, msg));
-            if (expected == expectedResponses.end()) return true;
+            if (expected == expectedResponses.end()) {
+                if (msg.h.order.seq && msg.b.haPermissionAck.status == HAStatus::Ok &&
+                    ha.completedOuterInstall(msg)) {
+                    CoherenceMessage out = msg; out.h.flags |= CFLAG_ACCEPTED;
+                    out.h.srcNode = nodeId; out.h.srcSocket = socketId;
+                    out.h.dstNode = msg.h.srcNode; out.h.dstSocket = msg.h.srcSocket;
+                    panic_if(!sendReliable(out), "HA duplicate install confirmation queue full");
+                }
+                return true;
+            }
             auto request = requests.find(expected->second);
             if (request == requests.end() ||
                 msg.h.srcNode != request->second.requesterNode ||
@@ -2694,6 +3250,25 @@ struct HomeVIAdapter {
                     msg.h.homeLinePa);
             ha.accept({EventKind::InstallAck, msg.h.homeLinePa, sourceParticipant,
                        internalId, {}, false, false});
+            if (cc::testonly::haClearStamp(msg.h.order)) {
+                const auto key = std::make_tuple(msg.h.homeLinePa, msg.h.srcNode,
+                                                msg.h.srcSocket, msg.h.reqId);
+                if (!completedHAClears.count(key)) completedHAClearFifo.push_back(key);
+                completedHAClears[key] = cc::testonly::haClearRequest(msg);
+                // FIFO retains the most recent actual installs regardless of
+                // address. Key-order eviction could delete this very install
+                // before its first Clear reached Home (round 510 on 2n2s).
+                while (completedHAClearFifo.size() > 256) {
+                    completedHAClears.erase(completedHAClearFifo.front());
+                    completedHAClearFifo.pop_front();
+                }
+            }
+            if (msg.h.order.seq) {
+                CoherenceMessage out = msg; out.h.flags |= CFLAG_ACCEPTED;
+                out.h.srcNode = nodeId; out.h.srcSocket = socketId;
+                out.h.dstNode = msg.h.srcNode; out.h.dstSocket = msg.h.srcSocket;
+                panic_if(!sendReliable(out), "HA install confirmation queue full");
+            }
             drainActions();
             return true;
           }
@@ -2754,9 +3329,9 @@ struct HomeVIAdapter {
                     uint64_t w0 = 0;
                     std::memcpy(&w0, msg.b.recallResp.data, sizeof(w0));
                     LogInfo("UBIO", "[HA-DATA] phase=owner_receive pa=0x{:x} "
-                        "internalId={} source={}:{} sharers=0x{:x} w0=0x{:x}",
+                        "internalId={} source={}:{} sharers={} w0=0x{:x}",
                         msg.h.homeLinePa, internalId, msg.h.srcNode,
-                        msg.h.srcSocket, ha.directory().sharers(msg.h.homeLinePa),
+                        msg.h.srcSocket, traceSharers(msg.h.homeLinePa),
                         w0);
                 }
             }
@@ -2774,6 +3349,24 @@ struct HomeVIAdapter {
             return true;
           }
           case CoherenceMessageType::InvalidateAck: {
+            auto revoke=pendingTokenRevokes.find(msg.h.reqId);
+            if(revoke!=pendingTokenRevokes.end()) {
+                const auto pending=revoke->second;
+                const auto &sent=pending.message;
+                if(msg.h.srcNode!=sent.h.dstNode || msg.h.srcSocket!=sent.h.dstSocket ||
+                   msg.h.epoch!=sent.h.epoch || !(msg.h.flags&CFLAG_ATOMIC_CHILD) ||
+                   msg.b.invalidateReq.parentAtomicReqId!=sent.b.invalidateReq.parentAtomicReqId ||
+                   msg.b.invalidateReq.parentSessionId!=sent.b.invalidateReq.parentSessionId) return true;
+                LogInfo("UBIO", "[ATOMIC-REVOKE] phase=REVOKE_ACK home={}:{} tick={} line=0x{:x} node={} socket={} child={} token={} epoch={}",
+                    nodeId,socketId,tickRef,msg.h.homeLinePa,msg.h.srcNode,msg.h.srcSocket,msg.h.reqId,
+                    sent.b.invalidateReq.parentAtomicReqId,msg.h.epoch);
+                pendingTokenRevokes.erase(revoke);
+                cc::ha::HAController::Event event;
+                event.kind=EventKind::ReservationAck; event.address=msg.h.homeLinePa;
+                event.node=sourceParticipant; event.requestId=pending.parent;
+                event.token=sent.b.invalidateReq.parentAtomicReqId;
+                ha.accept(event); drainActions(); return true;
+            }
             uint64_t internalId = 0;
             if (!takeExpected(CoherenceMessageType::InvalidateAck, msg, internalId))
                 return true;
@@ -2788,6 +3381,11 @@ struct HomeVIAdapter {
             return true;
           }
           case CoherenceMessageType::WritebackReq: {
+            CoherenceMessage replay;
+            if (ha.replayOuterOrder(msg, replay)) {
+                panic_if(!sendReliable(replay), "HA ordered publication replay queue full");
+                return true;
+            }
             auto rejectWriteback = [this, &msg]() {
                 CoherenceMessage response;
                 response.h.type = CoherenceMessageType::WritebackResp;
@@ -2800,6 +3398,16 @@ struct HomeVIAdapter {
                 panic_if(!sendReliable(response),
                          "HA writeback reject retry queue full reqId={}", msg.h.reqId);
             };
+            // Atomic data visibility owns the line until Commit. An older
+            // publication cannot overwrite the evaluated transaction buffer.
+            bool evaluatedAtomic=false;
+            for(const auto &r:requests) {
+                if(r.second.atomic && r.second.address==msg.h.homeLinePa &&
+                   r.second.hasData) evaluatedAtomic=true;
+            }
+            if(evaluatedAtomic && msg.b.writebackReq.parentInvalidateReqId==0) {
+                rejectWriteback(); return true;
+            }
             for (const auto &done : completedHAWritebacks) {
                 if (!UbioBackstoreHost::sameDataEnvelope(done.request, msg)) continue;
                 if (UbioBackstoreHost::sameDataRequest(done.request, msg))
@@ -2849,6 +3457,7 @@ struct HomeVIAdapter {
                 rejectWriteback();
                 return true;
             }
+            if (!ha.acceptOuterOrder(msg)) { rejectWriteback(); return true; }
             const uint64_t internalId = allocInternalReqId();
             cc::ha::HAController::Payload payload;
             if (msg.b.writebackReq.hasData) {
@@ -2858,9 +3467,9 @@ struct HomeVIAdapter {
                     uint64_t w0 = 0;
                     std::memcpy(&w0, msg.b.writebackReq.data, sizeof(w0));
                     LogInfo("UBIO", "[HA-DATA] phase=writeback_receive pa=0x{:x} "
-                        "source={}:{} sharers=0x{:x} keep={} w0=0x{:x}",
+                        "source={}:{} sharers={} keep={} w0=0x{:x}",
                         msg.h.homeLinePa, msg.h.srcNode, msg.h.srcSocket,
-                        ha.directory().sharers(msg.h.homeLinePa),
+                        traceSharers(msg.h.homeLinePa),
                         (msg.h.flags & static_cast<uint32_t>(CFLAG_KEEP_AS_CLEAN)) ? 1 : 0,
                         w0);
                 }
@@ -2878,10 +3487,12 @@ struct HomeVIAdapter {
                          "HA no-payload writeback retry queue full reqId={}", msg.h.reqId);
                 return true;
             }
-            ha.accept({EventKind::Writeback, msg.h.homeLinePa,
+            cc::ha::HAController::Event publicationEvent{EventKind::Writeback, msg.h.homeLinePa,
                        sourceParticipant, internalId, payload,
                        keep,
-                       msg.b.writebackReq.hasData != 0, publication});
+                        msg.b.writebackReq.hasData != 0, publication};
+            publicationEvent.orderWire = msg;
+            ha.accept(publicationEvent);
             writebacks[internalId] = {msg.h.srcNode, msg.h.srcSocket,
                                        msg.h.homeLinePa, msg.h.reqId, msg};
             drainActions();
@@ -2890,9 +3501,9 @@ struct HomeVIAdapter {
           case CoherenceMessageType::EvictReq: {
             if (TracePerfPolicy::get().shouldEmit("ubio-ha-data"))
                 LogInfo("UBIO", "[HA-DATA] phase=evict_receive pa=0x{:x} "
-                    "source={}:{} sharers_before=0x{:x}", msg.h.homeLinePa,
+                    "source={}:{} sharers_before={}", msg.h.homeLinePa,
                     msg.h.srcNode, msg.h.srcSocket,
-                    ha.directory().sharers(msg.h.homeLinePa));
+                    traceSharers(msg.h.homeLinePa));
             ha.accept({EventKind::Evict, msg.h.homeLinePa, sourceParticipant,
                        msg.h.reqId, {}, false, false});
             CoherenceMessage response;
@@ -2915,11 +3526,56 @@ struct HomeVIAdapter {
     }
 
     void drainActions() {
+        ha.setAtomicTick(tickRef);
         using ActionKind = cc::ha::HAController::ActionKind;
         retryHAOutputs();
         while (ha.hasAction()) {
             const auto action = ha.popAction();
             auto contextIt = requests.find(action.requestId);
+            if(action.kind==ActionKind::RevokeReservation) {
+                const auto &t=action.token;
+                CoherenceMessage out;
+                out.h.type=CoherenceMessageType::InvalidateReq;
+                out.h.srcNode=out.h.homeNode=nodeId;
+                out.h.srcSocket=out.h.homeSocket=socketId;
+                out.h.dstNode=out.h.targetNode=t.holder.node;
+                out.h.dstSocket=t.holder.socket;
+                out.h.homeLinePa=action.address;
+                out.h.localLinePa=addressMap.buildDsmPA(t.holder.node,nodeId,
+                    addressMap.dsmOffset(action.address),socketId);
+                out.h.reqId=nextControlSeq++ | (1ULL<<62); out.h.epoch=t.epoch;
+                out.h.flags=CFLAG_ATOMIC_CHILD|CFLAG_LINE_RELEASED;
+                out.b.invalidateReq.parentAtomicReqId=t.id;
+                out.b.invalidateReq.parentSessionId=t.holder.session;
+                out.b.invalidateReq.predecessorEpoch=t.epoch;
+                out.b.invalidateReq.monitorCpu=t.monitor.cpu;
+                out.b.invalidateReq.monitorContext=t.monitor.context;
+                out.b.invalidateReq.monitorGeneration=t.monitor.generation;
+                pendingTokenRevokes.emplace(out.h.reqId,PendingTokenRevoke{out,action.requestId,tickRef+1000000});
+                const char *reason=t.reason==ReservationReleaseReason::Expiry ? "expiry":
+                    t.reason==ReservationReleaseReason::Write ? "write":
+                    t.reason==ReservationReleaseReason::Permission ? "permission":"owner";
+                LogInfo("UBIO", "[ATOMIC-REVOKE] phase=RESERVATION_REVOKE home={}:{} tick={} line=0x{:x} node={} socket={} child={} token={} epoch={} reason={} cpu={} context={} generation={} turnGeneration={}",
+                    nodeId,socketId,tickRef,action.address,t.holder.node,t.holder.socket,out.h.reqId,t.id,t.epoch,
+                    reason,t.monitor.cpu,t.monitor.context,t.monitor.generation,t.turnGeneration);
+                panic_if(!sendReliable(out),"HA reservation revoke output full");
+                continue;
+            }
+            if(action.kind==ActionKind::AtomicResult) {
+                if(contextIt==requests.end()) continue;
+                const auto context=contextIt->second;
+                CoherenceMessage out;
+                out.h=context.atomicWire.h; out.h.type=CoherenceMessageType::AtomicResp;
+                out.h.srcNode=nodeId; out.h.srcSocket=socketId;
+                out.h.dstNode=context.requesterNode; out.h.dstSocket=context.requesterSocket;
+                out.h.epoch=action.atomicResult.committedEpoch;
+                out.b.atomicResp=action.atomicResult;
+                panic_if(!sendReliable(out),"HA atomic result output full");
+                // This wire context is never an installation dependency.
+                eraseRequest(action.requestId);
+                atomicPublishBusyInjected.erase(action.requestId);
+                continue;
+            }
             if (action.kind == ActionKind::FetchMemory) {
                 const bool queued = host.dsmData.readData(
                     action.address, tickRef,
@@ -2948,10 +3604,10 @@ struct HomeVIAdapter {
                             if (payload.valid)
                                 std::memcpy(&w0, payload.bytes.data(), sizeof(w0));
                             LogInfo("UBIO", "[HA-DATA] phase=memory_fetch pa=0x{:x} "
-                                "internalId={} status={} sharers=0x{:x} w0=0x{:x}",
+                                "internalId={} status={} sharers={} w0=0x{:x}",
                                 action.address, action.requestId,
                                 static_cast<int>(status),
-                                ha.directory().sharers(action.address), w0);
+                                traceSharers(action.address), w0);
                         }
                         ha.accept({payload.valid
                                        ? cc::ha::HAController::EventKind::OwnerData
@@ -2985,6 +3641,13 @@ struct HomeVIAdapter {
                 continue;
             }
             if (action.kind == ActionKind::PersistMemory) {
+                const char *tc=std::getenv("E2E_TC");
+                if(contextIt!=requests.end() && contextIt->second.atomic && tc && std::string(tc)=="248" &&
+                   atomicPublishBusyInjected.insert(action.requestId).second) {
+                    LogInfo("UBIO", "[ATOMIC-INJECT] phase=PUBLISH_RETRY home={}:{} reqId={} tick={}",nodeId,socketId,action.requestId,tickRef);
+                    pendingDsmRetries.insert({action.address,action.requestId});
+                    continue;
+                }
                 panic_if(!action.data.valid,
                          "HA persistence action lacks data reqId={}", action.requestId);
                 const auto payload = action.data;
@@ -2992,9 +3655,9 @@ struct HomeVIAdapter {
                     uint64_t w0 = 0;
                     std::memcpy(&w0, payload.bytes.data(), sizeof(w0));
                     LogInfo("UBIO", "[HA-DATA] phase=persist_submit pa=0x{:x} "
-                        "internalId={} source={} sharers=0x{:x} w0=0x{:x}",
+                        "internalId={} source={} sharers={} w0=0x{:x}",
                         action.address, action.requestId, action.source,
-                        ha.directory().sharers(action.address), w0);
+                        traceSharers(action.address), w0);
                 }
                 if (contextIt != requests.end()) {
                     const auto &context = contextIt->second;
@@ -3115,6 +3778,7 @@ struct HomeVIAdapter {
                 ? context.requesterSocket : participantSocket(recipient);
             CoherenceMessage out;
             out.h.srcNode = nodeId; out.h.srcSocket = socketId;
+            out.h.order = context.orderWire.h.order;
             out.h.dstNode = recipientNode;
             out.h.dstSocket = recipientSocket;
             out.h.homeNode = nodeId; out.h.homeSocket = socketId;
@@ -3127,6 +3791,17 @@ struct HomeVIAdapter {
             // Owner controls use a Home-unique transaction ID: two requester
             // sockets can legitimately allocate the same wire request ID.
             out.h.reqId = permissionResponse ? context.wireReqId : action.requestId;
+            if(context.atomic && (action.kind==ActionKind::FetchOwner ||
+                                   action.kind==ActionKind::Invalidate)) {
+                out.h.flags |= CFLAG_ATOMIC_CHILD;
+                AtomicChildContext child;
+                child.parentAtomicReqId=context.wireReqId;
+                child.parentSessionId=context.atomicWire.b.atomicReq.sessionId;
+                child.predecessorEpoch=context.epoch;
+                if(action.kind==ActionKind::FetchOwner)
+                    static_cast<AtomicChildContext&>(out.b.recallReq)=child;
+                else static_cast<AtomicChildContext&>(out.b.invalidateReq)=child;
+            }
             if (action.kind == ActionKind::FetchOwner) {
                 out.h.type = CoherenceMessageType::RecallReq;
                 out.h.flags |= static_cast<uint32_t>(CFLAG_HAS_DATA);
@@ -3138,6 +3813,18 @@ struct HomeVIAdapter {
                     out.h.flags |= static_cast<uint32_t>(CFLAG_IS_READ_RECALL);
             } else if (action.kind == ActionKind::Invalidate) {
                 out.h.type = CoherenceMessageType::InvalidateReq;
+                // Bind HA's real Home-internal fanout ID before selecting its
+                // ACK. It is not the requester's wire permission request ID.
+                for (auto &i : g_orderInjections) {
+                    if (i.argument != 2 ||
+                        !matchesOrderInjection(i, out.h.order, out.h.homeLinePa)) continue;
+                    panic_if(i.bound && i.targetReq != out.h.reqId,
+                             "HA injection fanout changed transaction");
+                    i.bound = true; i.targetReq = out.h.reqId;
+                    i.targetSeq = out.h.order.seq;
+                    i.targetGeneration = out.h.order.stream.generation;
+                    i.targetMask |= uint64_t{1} << recipientNode;
+                }
             } else if (action.kind == ActionKind::Probe) {
                 out.h.type = CoherenceMessageType::HAPresenceProbeReq;
                 out.b.haPresenceProbeReq.action = HAProbeAction::Query;
@@ -3173,10 +3860,10 @@ struct HomeVIAdapter {
                     uint64_t w0 = 0;
                     std::memcpy(&w0, out.b.haPermissionResp.data, sizeof(w0));
                     LogInfo("UBIO", "[HA-DATA] phase=grant_read pa=0x{:x} "
-                        "internalId={} requester={}:{} sharers=0x{:x} w0=0x{:x}",
+                        "internalId={} requester={}:{} sharers={} w0=0x{:x}",
                         action.address, action.requestId, context.requesterNode,
                         context.requesterSocket,
-                        ha.directory().sharers(action.address), w0);
+                        traceSharers(action.address), w0);
                 }
                 panic_if(!useLocal && action.kind == ActionKind::GrantRead &&
                          !out.b.haPermissionResp.hasData,
@@ -3247,6 +3934,14 @@ struct HomeVIAdapter {
             ha.retryTransient(retry.first, retry.second);
         }
         drainActions();
+        ha.pumpOuterFences(nodeId, socketId, [this](const CoherenceMessage &response) {
+            const bool sent = host.routeControlToTarget(response);
+            if (sent) LogInfo("UBIO", "[HOME-FENCE] phase=RESP controller=ha home={}:{} "
+                "node={} socket={} fence={} cut={}", nodeId, socketId,
+                response.h.dstNode, response.h.dstSocket,
+                response.b.outerFenceResp.fence.id, response.b.outerFenceResp.fence.cut);
+            return sent;
+        });
     }
 };
 
@@ -3257,8 +3952,59 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
 {
     hasResponse = false;
 
+    // Ordinary admission owns stable order identity even across a protocol
+    // retry. Control/Clear/ACK/fence bypass this finite demand table.
+    if (!ubcc.acceptOuterOrder(msg)) return true;
+
     switch (msg.h.type) {
+      case CoherenceMessageType::OuterFenceReq:
+        if (msg.h.flags & CFLAG_ORDER_INJECT) {
+            armOrderInjection(msg, nid, sid, host.tickRef, response);
+            hasResponse = true;
+            return true;
+        }
+        ubcc.processOuterFence(msg);
+        return true;
+      case CoherenceMessageType::AtomicReq:
+        ubcc.processAtomicRequest(msg);
+        return true;
+      case CoherenceMessageType::AtomicAck:
+        if (msg.h.flags & CFLAG_ACCEPTED) return false;
+        if (ubcc.processAtomicAck(msg) &&
+            msg.b.atomicAck.retireThrough >= msg.h.reqId) {
+            response = msg;
+            response.h.flags |= CFLAG_ACCEPTED;
+            response.h.srcNode = nid; response.h.srcSocket = sid;
+            response.h.dstNode = msg.h.srcNode; response.h.dstSocket = msg.h.srcSocket;
+            hasResponse = true;
+        }
+        return true;
+      case CoherenceMessageType::ReservationReleaseReq:
+        ubcc.processReservationRelease(msg);
+        return true;
       case CoherenceMessageType::ReadReq: {
+        if(msg.b.readReq.recoveryVersion!=0 && msg.b.readReq.recoveryVersion!=cc::ru::WireVersion) {
+            response.h=msg.h;response.h.type=CoherenceMessageType::ReadResp;
+            response.h.srcNode=nid;response.h.srcSocket=sid;
+            response.h.dstNode=msg.h.srcNode;response.h.dstSocket=msg.h.srcSocket;
+            response.h.flags=0;response.b.readResp=UBReadRespBody{};
+            response.b.readResp.recoveryVersion=cc::ru::WireVersion;
+            response.b.readResp.status=cc::ru::ReadStatus::RecoveryBlocked;
+            hasResponse=true;return true;
+        }
+        if(host.waitAfter(msg)) {
+            response.h=msg.h;response.h.type=CoherenceMessageType::ReadResp;
+            response.h.srcNode=nid;response.h.srcSocket=sid;
+            response.h.dstNode=msg.h.srcNode;response.h.dstSocket=msg.h.srcSocket;
+            response.h.flags=0;response.b.readResp=UBReadRespBody{};
+            response.b.readResp.recoveryVersion=cc::ru::WireVersion;
+            response.b.readResp.status=cc::ru::ReadStatus::WaitAfter;
+            hasResponse=true;return true;
+        }
+        // Its real Clear already committed. A much later duplicate request
+        // must not resurrect a grant after the transport's small replay cache
+        // rotated; HomeOrder owns this identity until consumed retirement.
+        if (ubcc.outerOrderCompleted(msg)) return true;
         for (const auto &completed : host.completedDataResponses) {
             if (!UbioBackstoreHost::sameDataEnvelope(completed.request, msg))
                 continue;
@@ -3295,6 +4041,15 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
         }
         if (host.dataTxnPending(msg))
             return true;
+        if (!host.hasDataResponseCredit()) {
+            response.h=msg.h;response.h.type=CoherenceMessageType::ReadResp;
+            response.h.srcNode=nid;response.h.srcSocket=sid;
+            response.h.dstNode=msg.h.srcNode;response.h.dstSocket=msg.h.srcSocket;
+            response.h.flags=0;response.b.readResp=UBReadRespBody{};
+            response.b.readResp.recoveryVersion=cc::ru::WireVersion;
+            response.b.readResp.status=cc::ru::ReadStatus::RetryLater;
+            hasResponse=true;return true;
+        }
         if (host.dataWritePending(msg.h.homeLinePa))
             return true;
         UBCC_OuterReqType reqType =
@@ -3311,18 +4066,31 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
         uint64_t authEpoch = 0;
         uint64_t grantEpoch = 0;
 
-        auto grant = ubcc.processOuterRequest(
+        auto grant = ubcc.splitReadKnown(msg) ? UBCC_OuterGrantType::SplitRequired : ubcc.processOuterRequest(
             msg.h.homeLinePa, reqType,
             (msg.h.flags & static_cast<uint32_t>(CFLAG_WRITE_INTENT)) != 0,
             msg.h.requesterNode, msg.h.srcSocket,
             msg.h.epoch, msg.h.reqId,
             &grantVisibleTick, &sentinelVisibleTick,
             &recallNeeded, &recallOwnerNode,
-            &dataSource, &authEpoch, &grantEpoch);
+            &dataSource, &authEpoch, &grantEpoch, &msg);
 
-        // BUSY - don"t send poison ReadResp; caller will retry
-        if (static_cast<int>(grant) < 0)
+        if (static_cast<int>(grant) < 0) {
+            response.h=msg.h;
+            response.h.type=CoherenceMessageType::ReadResp;
+            response.h.srcNode=nid; response.h.srcSocket=sid;
+            response.h.dstNode=msg.h.srcNode; response.h.dstSocket=msg.h.srcSocket;
+            response.h.flags=0;
+            response.b.readResp=UBReadRespBody{};
+            response.b.readResp.recoveryVersion=cc::ru::WireVersion;
+            const bool split=grant==UBCC_OuterGrantType::SplitRequired &&
+                msg.b.readReq.recoveryVersion==cc::ru::WireVersion &&
+                (msg.b.readReq.capabilities & cc::ru::SplitCapability) &&
+                ubcc.rememberSplitRead(msg);
+            response.b.readResp.status=split ? cc::ru::ReadStatus::SplitRequired : cc::ru::ReadStatus::RetryLater;
+            hasResponse=true;
             return true;
+        }
 
         int pendingInvCount = ubcc.getPendingInvalidationCount(msg.h.homeLinePa);
         uint64_t pendingInvMask = ubcc.getPendingInvalidationMask(msg.h.homeLinePa);
@@ -3341,6 +4109,7 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
             ubcc.copyImmediateGrantData(msg.h.homeLinePa, grantData);
 
         response.h.type = CoherenceMessageType::ReadResp;
+        response.h.order = msg.h.order;
         response.h.srcNode = nid;
         response.h.srcSocket = sid;               // v4-dual-socket: home socket plane
         response.h.dstNode = msg.h.srcNode;
@@ -3375,6 +4144,15 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
       }
 
       case CoherenceMessageType::WritebackReq: {
+        if (ubcc.outerOrderCompleted(msg)) {
+            response.h = msg.h;
+            response.h.type = CoherenceMessageType::WritebackResp;
+            response.h.srcNode = nid; response.h.srcSocket = sid;
+            response.h.dstNode = msg.h.srcNode; response.h.dstSocket = msg.h.srcSocket;
+            response.b.writebackResp.success = true;
+            hasResponse = true;
+            return true;
+        }
         for (const auto &completed : host.completedDataResponses) {
             if (!UbioBackstoreHost::sameDataEnvelope(completed.request, msg))
                 continue;
@@ -3478,8 +4256,15 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
       }
 
       case CoherenceMessageType::EvictReq: {
-        bool success = ubcc.processEvict(
-            msg.h.homeLinePa, msg.h.requesterNode, msg.h.epoch);
+        const auto &prior=msg.b.evictReq.predecessor;
+        const bool admitted=!prior.reqId || host.ruAfterLedger.admit(msg.h.srcNode,msg.h.homeLinePa,prior);
+        const bool replay=prior.reqId && host.ruAfterLedger.done(msg.h.srcNode,msg.h.homeLinePa,prior);
+        bool success = admitted && (replay || ubcc.processEvict(
+            msg.h.homeLinePa, msg.h.requesterNode, msg.h.epoch));
+        if(success && prior.reqId) {
+            host.ruAfterLedger.complete(msg.h.srcNode,msg.h.homeLinePa,prior);
+            host.wakeAfter();
+        }
         response.h.type = CoherenceMessageType::EvictResp;
         response.h.srcNode = nid;
         response.h.srcSocket = sid;
@@ -3494,67 +4279,30 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
       }
 
       case CoherenceMessageType::UpgradeReq: {
-        bool notSharer = false;
-        bool deferred = false;
-        bool accepted = ubcc.processOuterUpgradeReq(
-            msg.h.homeLinePa, msg.h.requesterNode, msg.h.epoch, msg.h.reqId,
-            msg.b.upgradeReq.desiredPerm,
-            static_cast<UBCC_UpgradeCause>(msg.b.upgradeReq.cause),
-            &notSharer, &deferred, msg.h.srcSocket);
-        LogInfo("UBIO", "[UPGRADE-FORENSIC] stage=HOME_REQ_RESULT home={}:{} "
-                "pa=0x{:x} reqId={} epoch={} requester={}:{} accepted={} "
-                "deferred={} notSharer={}", nid, sid, msg.h.homeLinePa,
-                msg.h.reqId, msg.h.epoch, msg.h.srcNode, msg.h.srcSocket,
-                accepted ? 1 : 0, deferred ? 1 : 0, notSharer ? 1 : 0);
-        if (deferred) {
-            // Confirm that Home consumed and queued this exact tuple. The
-            // requester keeps the same reqId and does not count this as a
-            // dropped/no-response retry while resident replay owns the eventual
-            // accepted UpgradeResp.
-            response.h.type = CoherenceMessageType::UpgradeResp;
-            response.h.srcNode = nid;
-            response.h.srcSocket = sid;
-            response.h.dstNode = msg.h.srcNode;
-            response.h.dstSocket = msg.h.srcSocket;
-            response.h.homeLinePa = msg.h.homeLinePa;
-            response.h.epoch = msg.h.epoch;
-            response.h.reqId = msg.h.reqId;
-            response.h.flags = static_cast<uint32_t>(CFLAG_DEFERRED);
-            response.b.upgradeResp.upgradeTargetMask = 0;
-            response.b.upgradeResp.committedEpoch =
-                ubcc.getEpochForLine(msg.h.homeLinePa);
-            hasResponse = true;
-            LogInfo("UBIO", "[UPGRADE-DEFERRED-RESP] home={}:{} requester={}:{} "
-                    "pa=0x{:x} epoch={} reqId={}", nid, sid, msg.h.srcNode,
-                    msg.h.srcSocket, msg.h.homeLinePa, msg.h.epoch, msg.h.reqId);
-            return true;
+        const bool handled = handleOuterUpgradeWire(ubcc, nid, sid, msg, response, hasResponse);
+        if (hasResponse && (response.h.flags & CFLAG_ACCEPTED) &&
+            response.b.upgradeResp.upgradeTargetMask) {
+            for (auto &i : g_orderInjections) {
+                if (i.argument != 2 || i.bound || msg.h.srcNode != i.node ||
+                    msg.h.srcSocket != i.requesterSocket ||
+                    !matchesOrderInjection(i, msg.h.order, msg.h.homeLinePa)) continue;
+                i.bound = true; i.targetSeq = msg.h.order.seq;
+                i.targetGeneration = msg.h.order.stream.generation;
+                i.targetReq = msg.h.reqId; i.targetMask = response.b.upgradeResp.upgradeTargetMask;
+                LogInfo("UBIO", "[ORDER-INJECT] phase=BIND session={} node={} cpu={} "
+                    "contextGeneration={} orderSeq={} round={} epoch={} line={} reqId={} targetMask={}",
+                    i.session, i.node, i.cpu, i.targetGeneration, i.targetSeq, i.round,
+                    i.epoch, msg.h.homeLinePa, i.targetReq, i.targetMask);
+            }
         }
-        response.h.type = CoherenceMessageType::UpgradeResp;
-        response.h.srcNode = nid;
-        response.h.srcSocket = sid;
-        response.h.dstNode = msg.h.srcNode;
-        response.h.dstSocket = msg.h.srcSocket;
-        response.h.homeLinePa = msg.h.homeLinePa;
-        response.h.epoch = msg.h.epoch;
-        response.h.reqId = msg.h.reqId;
-        // CFLAG_ACCEPTED => granted. On reject, CFLAG_BUSY distinguishes a
-        // PERMANENT reject (notSharer: requester lost the race, must abandon +
-        // ReadUnique) from a TEMPORARY reject (retry once home drains).
-        response.h.flags = accepted
-            ? static_cast<uint32_t>(CFLAG_ACCEPTED)
-            : (notSharer ? static_cast<uint32_t>(CFLAG_BUSY) : 0);
-        response.b.upgradeResp.upgradeTargetMask =
-            ubcc.getUpgradePendingTargetMask(msg.h.homeLinePa);
-        response.b.upgradeResp.committedEpoch =
-            ubcc.getEpochForLine(msg.h.homeLinePa);
-        hasResponse = true;
-        return true;
+        return handled;
       }
 
       case CoherenceMessageType::UpgradeDoneReq: {
         bool accepted = ubcc.processOuterUpgradeDone(
-            msg.h.homeLinePa, msg.h.requesterNode, msg.h.epoch, msg.h.reqId);
+            msg.h.homeLinePa, msg.h.requesterNode, msg.h.epoch, msg.h.reqId, msg.h.srcSocket);
         response.h.type = CoherenceMessageType::UpgradeDoneResp;
+        response.h.order = msg.h.order;
         response.h.srcNode = nid;
         response.h.srcSocket = sid;
         response.h.dstNode = msg.h.srcNode;
@@ -3568,6 +4316,11 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
       }
 
       case CoherenceMessageType::ClearReq: {
+        // TEST-ONLY bounded receipt for actual accepted Clear tuples. A later
+        // cached-store stage can replay the OLD wire request, never fabricate a
+        // grant or reapply data. Preserve the exact identity past the old W.
+        const bool queueFault = cc::testonly::enabled() &&
+            cc::testonly::queueAckStamp(msg.h.order);
         if (g_debugUbioPerf || g_evidenceEvents) {
             LogInfo("UBIO", "[HOME-CLEAR-INGRESS] home={}:{} src={}:{} "
                     "pa=0x{:x} reqId={}", nid, sid, msg.h.srcNode,
@@ -3579,23 +4332,36 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
                          nid, msg.h.reqId, msg.h.homeLinePa,
                          msg.h.srcNode, msg.h.dstNode, msg.h.epoch);
         }
-        bool accepted = ubcc.processClear(
-            msg.h.homeLinePa, msg.h.requesterNode, msg.h.epoch, msg.h.reqId);
+        const bool replay = queueFault && ubcc.replayTestOnlyClearReceipt(msg, response);
+        bool accepted = replay || ubcc.processClear(
+            msg.h.homeLinePa, msg.h.requesterNode, msg.h.epoch, msg.h.reqId, msg.h.srcSocket);
+        if(accepted) host.pruneDataResponses();
+        if (replay) LogInfo("UBIO", "[TEST-ONLY-CLEAR-REPLAY] home={}:{} src={}:{} "
+            "reqId={} epoch={} session={} generation={} orderSeq={} pa=0x{:x}",
+            nid, sid, msg.h.srcNode, msg.h.srcSocket, msg.h.reqId, msg.h.epoch,
+            msg.h.order.stream.session, msg.h.order.stream.generation,
+            msg.h.order.seq, msg.h.homeLinePa);
         if (g_debugUbioPerf || g_evidenceEvents || !accepted) {
             LogInfo("UBIO", "[HOME-CLEAR-RESULT] home={}:{} src={}:{} "
                     "pa=0x{:x} epoch={} reqId={} accepted={}", nid, sid,
                     msg.h.srcNode, msg.h.srcSocket, msg.h.homeLinePa,
                     msg.h.epoch, msg.h.reqId, accepted ? 1 : 0);
         }
-        response.h.type = CoherenceMessageType::ClearResp;
-        response.h.srcNode = nid;
-        response.h.srcSocket = sid;
-        response.h.dstNode = msg.h.srcNode;
-        response.h.dstSocket = msg.h.srcSocket;
-        response.h.homeLinePa = msg.h.homeLinePa;
-        response.h.epoch = msg.h.epoch;
-        response.h.reqId = msg.h.reqId;
-        response.b.clearResp.accepted = accepted;
+        if (!replay) {
+            response.h.type = CoherenceMessageType::ClearResp;
+            response.h.srcNode = nid;
+            response.h.srcSocket = sid;
+            response.h.dstNode = msg.h.srcNode;
+            response.h.dstSocket = msg.h.srcSocket;
+            response.h.homeLinePa = msg.h.homeLinePa;
+            response.h.epoch = msg.h.epoch;
+            response.h.reqId = msg.h.reqId;
+            response.h.homeNode = nid;
+            response.h.homeSocket = sid;
+            response.h.order = msg.h.order;
+            response.b.clearResp.accepted = accepted;
+            if (queueFault && accepted) ubcc.rememberTestOnlyClearReceipt(msg, response);
+        }
         if (g_debugUbioPerf) {
             LogDebug("UBIO",
                          "[DEBUG-UBIO-CLEAR] ubcc-exit nid={} type=ClearResp reqId={} pa=0x{:x} accepted={} dstNode={}",
@@ -3611,6 +4377,7 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
       }
 
       case CoherenceMessageType::RecallResp: {
+        if (ubcc.processAtomicChild(msg)) return true;
         // Failed control completion is not proof of clean absence. Preserve the
         // RECALL outstanding and its existing timeout/retry scheduler.
         const bool ackReceived =
@@ -3641,6 +4408,7 @@ handleUbccMessage(UBCCController &ubcc, UbioBackstoreHost &host, int nid, int si
       }
 
       case CoherenceMessageType::InvalidateAck:
+        if (ubcc.processAtomicChild(msg)) return true;
         ubcc.processInvalidationAck(msg.h.homeLinePa, msg.h.requesterNode,
                                     msg.h.epoch, msg.h.reqId);
         return true;
@@ -3688,6 +4456,30 @@ static void drainDelayedQueue(Port *gem5Port, Port *netPort, int nid, int sid,
         DelayedMsg dm = g_delayedQueue.front();
         g_delayedQueue.pop_front();
         const CoherenceMessage &coh = dm.coh;
+        if (dm.deliveryEpoch) {
+            auto &d = g_testDelivery[dm.deliveryNode * 4 + dm.deliveryCpu];
+            panic_if(cc::testonly::load(d.epoch) != dm.deliveryEpoch,
+                     "TEST-ONLY held wire target epoch changed before consumption");
+            const auto observer = cc::testonly::load(d.observer);
+            const auto count = __atomic_load_n(&g_testObservations[observer * 2 + 1], __ATOMIC_ACQUIRE);
+            if (!cc::testonly::ready(d, dm.deliveryEpoch, coh.h.order.stream.generation,
+                    coh.h.order.seq, tick, dm.deliveryStart, count)) {
+                dm.fireTick = tick + 100000;
+                insertDelayed(std::move(dm)); continue;
+            }
+            cc::testonly::store(d.targetGeneration, coh.h.order.stream.generation);
+            cc::testonly::store(d.targetSeq, coh.h.order.seq);
+            cc::testonly::store(d.targetReq, coh.h.reqId);
+            cc::testonly::store(d.targetLine, coh.h.homeLinePa);
+            cc::testonly::store(d.delay, tick - dm.deliveryStart);
+            cc::testonly::store(d.released, 1);
+            LogInfo("UBIO", "[ORDER-DELIVERY] phase=RELEASE testOnly=1 epoch={} fenceId={} "
+                "contextGeneration={} orderSeq={} reqId={} line={} arrivalTick={} startTick={} "
+                "releaseTick={} delayTicks={} observerProgress={}", dm.deliveryEpoch,
+                cc::testonly::load(d.fence), coh.h.order.stream.generation, coh.h.order.seq,
+                coh.h.reqId, coh.h.homeLinePa, dm.arrivalTick, dm.deliveryStart, tick,
+                tick - dm.deliveryStart, count - cc::testonly::load(d.observerStart));
+        }
         LogWarn("UBIO", "[UBFAULT-DELIVER] node={} rule='{}' action={} "
                        "type={} src={} dst={} pa=0x{:x} reqId={} "
                        "fireTick={} currentTick={}",
@@ -3698,6 +4490,14 @@ static void drainDelayedQueue(Port *gem5Port, Port *netPort, int nid, int sid,
         // Re-inject: if it was from network, process as network message; else as gem5 message.
         // We push through the same handleUbccMessage path.
         for (int rep = 0; rep < dm.faultCopies; ++rep) {
+            // Delayed transit packets retain their explicit destination; a
+            // source-side injection must not execute a remote request locally.
+            if (coh.h.dstNode != nid || coh.h.dstSocket != sid) {
+                panic_if(!sendCoh(netPort, tick, gidOf(nid, sid),
+                    gidOf(coh.h.dstNode, coh.h.dstSocket), coh, true),
+                    "delayed transit send failed reqId={}", coh.h.reqId);
+                continue;
+            }
             if (haAdapter) {
                 if (haAdapter->handle(coh))
                     continue;
@@ -3719,6 +4519,7 @@ static void drainDelayedQueue(Port *gem5Port, Port *netPort, int nid, int sid,
             bool hasResponse = false;
             bool handled = handleUbccMessage(*ubcc, *host, nid, sid, coh,
                                              response, hasResponse);
+            if (hasResponse) ubcc->stampOuterResponse(response);
             if (dm.fromNetwork) {
                 if (handled && hasResponse) {
                     sendCoh(netPort, tick, gidOf(nid, sid),
@@ -4062,6 +4863,26 @@ main(int argc, char **argv)
         return 1;
     }
     for (const auto &rules : faultRuleArgs) parseFaultRules(rules, nid);
+    // Same grammar as --fault-rules, available to TC260/262 manifests without
+    // inventing workload-only delays. These rules affect actual wire ingress.
+    parseFaultRules(envOrEmpty("UBIO_FAULT_RULES"), nid);
+    parseFaultRules(envOrEmpty("EP_ORDER_FAULT_RULES"), nid);
+    // Directed presets use the same real wire queue and explicit trigger log.
+    for (const auto &preset : std::vector<std::pair<const char *, const char *>>{
+            {"UBIO_ORDER_CLEAR_DELAY_TICKS", "ClearReq"},
+            {"UBIO_ORDER_INSTALL_DELAY_TICKS", "HAPermissionAck"},
+            {"UBIO_ORDER_INVALIDATE_DELAY_TICKS", "InvalidateAck"},
+            {"UBIO_ORDER_DATA_REORDER_TICKS", "WritebackReq"}}) {
+        const char *value = std::getenv(preset.first);
+        if (!value || !*value) continue;
+        uint64_t delay = 0;
+        panic_if(!parseUint64Field(value, 10, delay) || !delay,
+                 "invalid {}", preset.first);
+        const std::string action = std::string(preset.first) == "UBIO_ORDER_DATA_REORDER_TICKS"
+            ? "reorder" : "delay";
+        parseFaultRules(std::string(preset.first) + ":" + preset.second +
+            ":-1:-1:0:" + action + ":" + value + ":1", nid);
+    }
 
     const char *overflowPolicy =
         g_overflowPolicy == ResidentOverflowPolicy::NaiveEvict ? "naive" : "spill";
@@ -4109,6 +4930,9 @@ main(int argc, char **argv)
 
     LogInfo("UBIO", "[UBIO-START] node={} socket={} gid={} creating ports...",
             nid, sid, gid);
+    LogInfo("UBIO", "[RU-MANIFEST] node={} socket={} requested_rucomb={} effective_rucomb={} wire_version={} split_capability=1 active_retry_budget=8 recovery_query_ticks=1000000000 txn_abort=RECOVERY_BLOCKED",
+        nid,sid,std::getenv("UBCC_RU_COMBINE") ? std::getenv("UBCC_RU_COMBINE") : "unset",
+        std::getenv("UBCC_RU_COMBINE") && std::string(std::getenv("UBCC_RU_COMBINE"))=="1", cc::ru::WireVersion);
     PortConfig gem5Config;
     gem5Config.selfRole = "ubio";
     gem5Config.peerRole = "gem5";
@@ -4184,7 +5008,7 @@ main(int argc, char **argv)
                                         useH64, useH64 ? &h64cfg : nullptr));
     } else {
         if (g_haExactBase == 0) {
-            constexpr uint64_t kSegSize = 128ULL * 1024 * 1024;
+            const uint64_t kSegSize = cc::config::dsmSegmentBytes();
             g_haExactBase = (static_cast<uint64_t>(nid) << 40) + 2 * kSegSize
                 + static_cast<uint64_t>(nid * g_numSockets + sid) * kSegSize;
         }
@@ -4465,8 +5289,52 @@ main(int argc, char **argv)
             reliableResponses.pop_front();
         }
     };
+    bool barrierSnapshotWritten=false;
+    auto writeSnapshot=[&](bool final) {
+        cc::snapshot::Writer w("host",nid,sid,final);if(!w)return;
+        w.metadata(tick);
+        using cc::snapshot::field;
+        auto msg=[&](const CoherenceMessage &m){w.row("{\"owner\":\"UbioHost\",\"phase\":\"pending\","+field("pa",m.h.homeLinePa)+","+field("reqId",m.h.reqId)+","+field("home",m.h.homeNode)+","+field("requester",m.h.requesterNode)+","+field("kind",unsigned(m.h.type))+"}");};
+        if(host) {
+            w.collection("pendingFills",host->_pendingFills,256,[&](const auto &x){w.row("{"+field("pa",x.pa)+","+field("fireTick",x.fireTick)+",\"kind\":\"backstoreFill\",\"unavailable_reason\":\"fill callback stores PA, not wire identity\"}");});
+            w.collection("pendingBackstoreAcks",host->_pendingBackstoreAcks,256,[&](const auto &x){w.row("{"+field("pa",x.pa)+","+field("epoch",x.snapshotEpoch)+","+field("fireTick",x.fireTick)+",\"unavailable_reason\":\"backstore callback has no requester identity\"}");});
+            std::vector<CoherenceMessage> grantReads;
+            for(const auto &x:host->pendingGrantReads)if(x.active)grantReads.push_back(x.push);
+            w.collection("pendingGrantReads",grantReads,32,msg);
+            w.collection("H64DeferredReadsByPage",host->_deferredReadsByPage,256,[&](const auto &x){w.row("{"+field("page",x.first)+","+field("count",x.second.size())+",\"unavailable_reason\":\"page grouped deferred reads\"}");});
+            auto metaIds=[&](const char *name,const auto &table){w.collection(name,table,256,[&](const auto &x){w.row("{"+field("reqId",x.first)+",\"unavailable_reason\":\"MetaRNF callback identity, not outer demand\"}");});};
+            metaIds("metaPendingReads",host->_metaRNF._pendingReads);
+            metaIds("metaPendingWrites",host->_metaRNF._pendingWrites);
+            metaIds("metaPendingLineReads",host->_metaRNF._pendingLineReads);
+            metaIds("metaPendingLineWrites",host->_metaRNF._pendingLineWrites);
+            cc::snapshot::Writer mw("metarnf",nid,sid,final);mw.metadata(tick);
+            for(int i=0;i<host->_metaRNF._deferredCount;++i){const auto &p=host->_metaRNF._deferredOps[i];mw.row("{\"owner\":\"MetaRNF\",\"phase\":\"DEFERRED\","+field("type",p.isWrite)+","+field("reqId",p.reqId)+","+field("bucketOffset",p.bucketOffset)+",\"unavailable_reason\":\"descriptor stores logical bucket offset, PA translated at send\"}");}
+            mw.row("{\"collection\":\"deferred\","+field("total",host->_metaRNF._deferredCount)+","+field("emitted",host->_metaRNF._deferredCount)+",\"truncated\":0}");
+            cc::snapshot::Writer hw("h64",nid,sid,final);hw.metadata(tick);
+            if(host->_h64Host)hw.row(host->_h64Host->snapshotPending());
+            else hw.row("{\"active\":false,\"unavailable_reason\":\"H64 host not configured\"}");
+            w.collection("pendingDataRequests",host->pendingDataRequests,256,[&](const auto &x){msg(x.second);});
+            w.collection("ruAfterWaiters",host->ruAfterWaiters,256,[&](const auto &x){msg(x.second);});
+            w.collection("pendingDataWrites",host->pendingDataWrites,256,[&](const auto &x){w.row("{"+field("pa",x.first)+","+field("count",x.second.size())+"}");});
+            w.row("{\"kind\":\"counts\","+field("pendingDataTxns",host->pendingDataTxns.size())+","+field("pendingDataResponses",host->pendingDataResponses.size())+","+field("dsmPending",host->dsmData.pendingCount)+"}");
+        }
+        w.collection("reliableResponses",reliableResponses,512,[&](const auto &x){msg(x.message);});
+        cc::snapshot::Writer h("ha",nid,sid,final);h.metadata(tick);
+        if(!haAdapter) {
+            h.row("{\"profile\":\"ubcc\",\"active\":false,\"unavailable_reason\":\"HA adapter not instantiated in this profile\"}");
+            for(const char *name:{"requests","writebacks","pendingHAOutputs","pendingDsmRetries","pendingTokenRevokes","expectedResponses","wireRequests"})
+                h.row(std::string("{\"collection\":\"")+name+"\",\"total\":0,\"emitted\":0,\"truncated\":0}");
+        } else {
+            haAdapter->snapshotPending(h);
+        }
+    };
+
     using BarrierKey = std::pair<uint32_t, uint32_t>;
     constexpr uint32_t startupTag = 0x80000000u;
+    // Bit30 namespaces the two-phase drain rendezvous. It is not a plane and
+    // must be excluded everywhere a barrier mask is decoded.
+    constexpr uint32_t drainTag = 0x40000000u;
+    std::map<std::pair<uint32_t, uint32_t>, bool> drainBeginSent;
     bool startupPending = false;
     bool startupSeen = false;
     uint32_t startupMask = 0, startupSeq = 0;
@@ -4501,7 +5369,7 @@ main(int argc, char **argv)
     std::map<BarrierKey, BarrierArrivals> barrierArrivals;
     auto barrierReady = [&](const BarrierKey &bk, const BarrierArrivals &arrivals) {
         for (size_t plane = 0; plane < kMaxBarrierPlanes; ++plane) {
-            if (((bk.first & ~startupTag) & (1U << plane)) == 0)
+            if (((bk.first & ~(startupTag | drainTag)) & (1U << plane)) == 0)
                 continue;
             if (arrivals.count[plane] == 0)
                 return false;
@@ -4514,7 +5382,7 @@ main(int argc, char **argv)
             return;
 
         for (int targetPlane = 0; targetPlane < static_cast<int>(kMaxBarrierPlanes); ++targetPlane) {
-            if (((bk.first & ~startupTag) & (1U << targetPlane)) == 0)
+            if (((bk.first & ~(startupTag | drainTag)) & (1U << targetPlane)) == 0)
                 continue;
             const int targetNode = targetPlane / g_numSockets;
             if (targetNode >= 32)
@@ -4554,22 +5422,36 @@ main(int argc, char **argv)
         }
         bool empty = true;
         for (size_t plane = 0; plane < kMaxBarrierPlanes; ++plane) {
-            if (((bk.first & ~startupTag) & (1U << plane)) == 0)
+            if (((bk.first & ~(startupTag | drainTag)) & (1U << plane)) == 0)
                 continue;
             it->second.head[plane] = static_cast<uint8_t>(
                 (it->second.head[plane] + 1) % kMaxQueuedBarrierGenerations);
             --it->second.count[plane];
             empty = empty && it->second.count[plane] == 0;
         }
-        if (empty)
+        if (empty) {
             barrierArrivals.erase(it);
+            if (bk.first & drainTag)
+                drainBeginSent.erase({bk.first, 0});
+        }
     };
 
     // Shared admission path for ordinary arrivals and the one deferred local
     // startup arrival. Never retain a transport-owned Message pointer.
     auto admitBarrier = [&](uint32_t mask, uint32_t seq, int src, bool fromNetwork) {
-        const uint32_t planes = mask & ~startupTag;
+        const uint32_t planes = mask & ~(startupTag | drainTag);
+        const bool badSource = src < 0 || src >= 31 || !(planes & (1U << src));
+        if (seq <= 1 || badSource || !planes)
+            LogInfo("UBIO", "[BARRIER-ADMIT] node={} socket={} num_sockets={} src_gid={} src_node={} "
+                "src_socket={} wire_plane_mask=0x{:x} planes=0x{:x} seq={} leader_plane={} from_network={}",
+                nid,sid,g_numSockets,src,src/g_numSockets,src%g_numSockets,mask,planes,seq,
+                planes ? __builtin_ctz(planes) : -1,fromNetwork);
         panic_if(planes == 0, "barrier mask must not be empty");
+        if (!fromNetwork && (mask & (startupTag | drainTag)) == 0 &&
+            !barrierSnapshotWritten) {
+            writeSnapshot(false);
+            barrierSnapshotWritten = true;
+        }
         const int leaderPlane = __builtin_ctz(planes);
         const int leaderNode = leaderPlane / g_numSockets;
         const int leaderSocket = leaderPlane % g_numSockets;
@@ -4585,6 +5467,42 @@ main(int argc, char **argv)
                                 kMaxQueuedBarrierGenerations;
             arrivals.seqs[plane][tail] = seq;
             ++arrivals.count[plane];
+            if ((mask & drainTag) && !barrierReady(bk, arrivals)) {
+                // The first drain arrival (the node that observed the guest
+                // drain control) tells the leader to start the second phase:
+                // every other node must perform its own local drain and then
+                // report the same drain generation. One DrainBegin per node's
+                // socket0 is enough; the gem5 runner fans out its local
+                // sockets after the local drain closes.
+                auto key = std::make_pair(mask, seq);
+                if (!drainBeginSent[key]) {
+                    drainBeginSent[key] = true;
+                    for (int targetNode = 0; targetNode < 32; ++targetNode) {
+                        const int targetPlane = targetNode * g_numSockets;
+                        if (targetPlane >= static_cast<int>(kMaxBarrierPlanes) ||
+                            !(planes & (1U << targetPlane)))
+                            continue;
+                        if (targetNode == nid)
+                            continue;  // initiator already drained
+                        const int targetSocket = 0;
+                        Port *dp = (targetNode == nid && targetSocket == sid)
+                            ? gem5Port : netPort;
+                        Message *dm = AllocateSendMessage(dp, tick);
+                        panic_if(!dm, "drain begin allocation failed mask=0x{:x}", mask);
+                        CoherenceMessage dmsg;
+                        dmsg.h.type = CoherenceMessageType::DrainBegin;
+                        dmsg.b.barrier.mask = mask;
+                        dmsg.b.barrier.seq = seq;
+                        SetMessagePayload(dm, &dmsg, sizeof(dmsg));
+                        SetMessageSourceId(dm, gidOf(nid, sid));
+                        SetMessageTargetId(dm, gidOf(targetNode, targetSocket));
+                        LogInfo("UBIO", "[DRAIN-BEGIN-SEND] home={}:{} target={} mask=0x{:x} seq={} tick={}",
+                                nid, sid, targetNode, mask, seq, tick);
+                        panic_if(!SendMessage(dp, dm),
+                                 "drain begin send failed mask=0x{:x} node={}", mask, targetNode);
+                    }
+                }
+            }
             releaseBarrier(bk);
         } else if (!fromNetwork && netPort) {
             Message *fwd = AllocateSendMessage(netPort, tick);
@@ -4689,7 +5607,13 @@ main(int argc, char **argv)
                         GetMessageTimestamp(m), tick);
             }
 
-            if (gem5Done && coh->h.type != CoherenceMessageType::PeerExit &&
+            const bool homeRecovery = coh->h.type == CoherenceMessageType::OuterFenceReq ||
+                coh->h.type == CoherenceMessageType::ClearReq ||
+                coh->h.type == CoherenceMessageType::UpgradeDoneReq ||
+                ((coh->h.type == CoherenceMessageType::AtomicAck ||
+                  coh->h.type == CoherenceMessageType::HAPermissionAck) &&
+                 !(coh->h.flags & CFLAG_ACCEPTED));
+            if (gem5Done && !homeRecovery && coh->h.type != CoherenceMessageType::PeerExit &&
                 coh->h.type != CoherenceMessageType::NetworkExit) {
                 static uint64_t postExitDrops = 0;
                 if (++postExitDrops <= 8 || logPeerExitAttempt(postExitDrops)) {
@@ -4697,6 +5621,25 @@ main(int argc, char **argv)
                             "src={}:{} reqId={} reason=local_cache_plane_exited",
                             nid, sid, coherenceMsgTypeName(coh->h.type),
                             coh->h.srcNode, coh->h.srcSocket, coh->h.reqId);
+                }
+                m = ReceiveMessage(port, tick, &st);
+                continue;
+            }
+
+            // Two-phase drain: forward the leader's DrainBegin to this
+            // node's gem5 process (socket0 adapter). The runner then performs
+            // the local drain and reports every plane's arrival.
+            if (coh->h.type == CoherenceMessageType::DrainBegin) {
+                if (fromNetwork) {
+                    Message *db = AllocateSendMessage(gem5Port, tick);
+                    panic_if(!db, "drain begin forward allocation failed");
+                    CopyMessage(db, m);
+                    SetMessageSourceId(db, gidOf(nid, sid));
+                    SetMessageTargetId(db, gidOf(nid, sid));
+                    panic_if(!SendMessage(gem5Port, db),
+                             "drain begin forward failed node={}", nid);
+                    LogInfo("UBIO", "[DRAIN-BEGIN-FWD] local={}:{} mask=0x{:x} seq={} tick={}",
+                            nid, sid, coh->b.barrier.mask, coh->b.barrier.seq, tick);
                 }
                 m = ReceiveMessage(port, tick, &st);
                 continue;
@@ -4767,7 +5710,8 @@ main(int argc, char **argv)
             // message is destined for, matching the original UBIOModule's
             // per-node semantics.
             int faultCopies = 1;
-            if (!g_faultRules.empty() && (int)coh->h.dstNode == nid) {
+            if ((!g_faultRules.empty() || !g_orderInjections.empty()) &&
+                (int)coh->h.dstNode == nid) {
                 faultCopies = applyUbioFault(*coh, nid, tick, fromNetwork);
                 if (faultCopies == 0) {
                     // Dropped — neither processed nor forwarded.
@@ -4908,7 +5852,9 @@ main(int argc, char **argv)
                 // If this PA belongs to our local DSM plane, force local processing
                 bool isDsm = ubcc ? ubcc->isDsmAddr(coh->h.homeLinePa)
                                   : (haController &&
-                                     haController->directory().contains(coh->h.homeLinePa));
+                                      haController->directory().contains(coh->h.homeLinePa));
+                if (coh->h.type == CoherenceMessageType::OuterFenceReq ||
+                    coh->h.type == CoherenceMessageType::OuterFenceResp) isDsm = false;
                 if (g_debugUbioPerf && coh->h.type == CoherenceMessageType::ReadReq) {
                     LogDebug("UBIO",
                                  "[DEBUG-UBIO-RR-PATH] reqId={} dstNode!=nid true, isDsmAddr={} -> pass_non_dsm_check={} homeLinePa=0x{:x}",
@@ -5018,6 +5964,7 @@ main(int argc, char **argv)
                     bool hasResponse = false;
                     host->_metaRNF.enterReentrant();
                     bool handled = handleUbccMessage(*ubcc, *host, nid, sid, *coh, response, hasResponse);
+                    if (hasResponse) ubcc->stampOuterResponse(response);
                     host->_metaRNF.leaveReentrant();
                     if (handled && coh->h.type == CoherenceMessageType::RecallResp) {
                         // RECALL.DONE only flips state inside the home UBCC; there is
@@ -5195,6 +6142,7 @@ main(int argc, char **argv)
                 // MetaRNF sends, avoiding reentrant sendCoh during port->recv.
                 host->_metaRNF.enterReentrant();
                 bool handled = handleUbccMessage(*ubcc, *host, nid, sid, *coh, response, hasResponse);
+                if (hasResponse) ubcc->stampOuterResponse(response);
                 host->_metaRNF.leaveReentrant();
                 if (!handled) {
                     LogWarn("UBIO", "[ubio:{}] UBCC unhandled type={}",
@@ -5226,6 +6174,7 @@ main(int argc, char **argv)
             "gem5_port=1 network_port={} h64={}", nid, sid, tick,
             netPort ? 1 : 0, host && host->_h64Host ? 1 : 0);
     uint64_t loop_count = 0;
+    uint64_t lastIdleMaintenanceMs = 0;
     while (!(gem5Done && (netPort == nullptr || netDone))) {
         loop_count++;
         // 1. Heartbeat: emitSync for all ports (even silent ones)
@@ -5322,6 +6271,14 @@ main(int argc, char **argv)
                 }
             }
         } else {
+            // Retry ready protocol work at the existing safe tick. Wall time
+            // only bounds polling frequency; it never expires a simulated lease.
+            const uint64_t nowMs=peerExitNowMs();
+            if(dataPlaneActive && nowMs-lastIdleMaintenanceMs>=10) {
+                lastIdleMaintenanceMs=nowMs;
+                if(ubcc) ubcc->wakeup();
+                if(host) host->advancePendingGrantReads(tick);
+            }
             // Bounded by a peer: do NOT drift forward with ++tick (that let the
             // native side crawl billions of ticks ahead of gem5, skewing message
             // timestamps into gem5's far future). Yield and re-poll instead, so
@@ -5333,6 +6290,13 @@ main(int argc, char **argv)
             drainDelayedQueue(gem5Port, netPort, nid, sid, ubcc.get(),
                               host.get(), haAdapter.get(), tick);
 
+        // The local cache PE may have exited while a remote PE is consuming a
+        // Home terminal receipt. Recovery does not require that PE to rendezvous.
+        if (!netDone) {
+            if (ubcc) ubcc->pumpOuterFences();
+            if (haAdapter) haAdapter->advance();
+        }
+
         // Fire any expired backstore fills (T_ubio_dram).  Tick-gated deferred
         // callbacks simulate real DRAM read latency.
         if (dataPlaneActive && host) {
@@ -5340,13 +6304,25 @@ main(int argc, char **argv)
             host->drainPendingBackstoreAcks(tick);
             host->dsmData.drain(tick);
             host->drainPendingDataResponses();
+            host->wakeAfter();
         } else if (dataPlaneActive && haHost) {
             haHost->dsmData.drain(tick);
             if (haAdapter) haAdapter->advance();
         }
     }
 
+    writeSnapshot(true);
     // 3.4: Dump ResidentDir performance counters
+    if (ubcc) LogInfo("UBIO", "{}", ubcc->responsibilitySnapshot(true));
+    if (haController) LogInfo("UBIO", "{}", haController->responsibilitySnapshot(nid, sid, true));
+    LogInfo("UBIO", "[HOME-TRANSPORT-STATE] home={}:{} final=1 pending_responses={} "
+        "delayed_messages={} pending_data_requests={} pending_ha_requests={} pending_ha_outputs={} armed_injections={}",
+        nid, sid, reliableResponses.size(), g_delayedQueue.size(),
+        host ? host->pendingDataRequests.size() : 0,
+        haAdapter ? haAdapter->requests.size() : 0,
+        haAdapter ? haAdapter->pendingHAOutputs.size() : 0, g_orderInjections.size());
+    if(host) LogInfo("UBIO", "[RU-AFTER-STATE] home={}:{} final=1 waiters={} receipts={}",
+        nid,sid,host->ruAfterWaiters.size(),host->ruAfterLedger.size());
     if (ubcc && host) {
         LogInfo("UBIO", "[UBCC-STATS-PHASE] ubio_final");
         ubcc->directory().dumpStatsJson();

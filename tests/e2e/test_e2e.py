@@ -174,11 +174,102 @@ TESTCASES = {
     233: "e2e_ha_extended",            # all-plane producer-consumer
     234: "e2e_ha_extended",            # queued ownership token
     235: "e2e_ha_extended",            # shared catalog/KV
+    236: "e2e_ha_extended",            # retained shared read
+    237: "e2e_ha_extended",            # retained owner write
+    238: "e2e_ha_extended",            # clean sharer supply
+    239: "e2e_ha_extended",            # permission reuse batch
+    240: "e2e_ha_extended",            # same-address read fan-in
+    241: "e2e_tc241_cas_winner",
+    242: "e2e_tc242_fetch_add",
+    243: "e2e_tc243_exchange",
+    244: "e2e_tc244_aba",
+    245: "e2e_tc245_atomic_recall",
+    246: "e2e_tc246_atomic_states",
+    247: "e2e_tc247_atomic_8n",
+    248: "e2e_tc248_atomic_retry",
+    249: "e2e_tc249_llsc_uncontended",  # 100000 real LDXR/STXR pairs
+    250: "e2e_tc250_llsc_remote_write", # LL < remote write < SC: must fail
+    251: "e2e_tc251_llsc_recall",       # dirty owner recalled between LL and SC
+    252: "e2e_tc252_llsc_evict",        # L1 conflict eviction between LL and SC
+    255: "e2e_tc255_llsc_three_node",   # eight nodes: Home=2, owner=1, requester=0
+    253: "e2e_tc253_llsc_unrelated",    # unrelated load preserves reservation
+    254: "e2e_tc254_monitor_lifecycle",
+    256: "e2e_tc256_mp",
+    257: "e2e_tc257_sb",
+    258: "e2e_tc258_lb",
+    259: "e2e_tc259_iriw",
+    260: "e2e_tc260_fence_completion",
+    261: "e2e_tc261_store_order",
+    262: "e2e_tc262_store_queue",
+    263: "e2e_tc263_cumulative_relay",
+    264: "e2e_tc264_fence_scope",
     300: "e2e_tc300_o3_remote_publication",
     301: "e2e_tc301_o3_dirty_handoff",
     302: "e2e_tc302_o3_multiline_mlp",
     303: "e2e_tc303_o3_invalidation_race",
 }
+
+ORDER_TESTCASES = (254,) + tuple(range(256, 265))
+ORDER_VARIANTS = ("relaxed", "ar", "dmb-ish", "dmb-osh", "dmb-sy",
+                  "dsb-ish", "dsb-osh", "dsb-sy")
+
+
+def memory_order_config(tc, nodes, sockets):
+    """One runtime contract used by guest argv, manifest and real controls."""
+    if tc not in ORDER_TESTCASES:
+        return None
+    if (nodes, sockets) not in ((2, 1), (8, 1), (2, 2)):
+        raise ValueError("Phase1 requires 2n1s, 8n1s or 2n2s")
+    defaults = {254: "context", 260: "dmb-osh", 261: "store-order",
+                262: "queue-capacity", 263: "release-relay", 264: "split-ISH"}
+    variant = os.environ.get("EP_ORDER_VARIANT", defaults.get(tc, "relaxed"))
+    allowed = {254: ("context", "migration", "drain", "pending-ll"),
+               260: ORDER_VARIANTS[2:], 261: ("store-order",),
+               262: ("queue-capacity", "data-reorder", "ack-loss"),
+               263: ("release-relay", "acquire-rmw-relay"),
+               264: ("split-ISH", "wide-ISH")}.get(tc, ORDER_VARIANTS)
+    if variant not in allowed:
+        raise ValueError("unsupported TC%d order variant %s" % (tc, variant))
+    domain = os.environ.get("EP_ORDER_DOMAIN", variant if tc == 264 else "split-ISH")
+    if domain not in ("split-ISH", "wide-ISH") or (tc == 264 and domain != variant):
+        raise ValueError("invalid or inconsistent EP_ORDER_DOMAIN")
+    if 256 <= tc <= 259 and domain == "wide-ISH" and variant not in ("dmb-ish", "dsb-ish"):
+        raise ValueError("wide-ISH litmus variants are dmb-ish and dsb-ish")
+    if int(os.environ.get("EP_ORDER_TC", tc)) != tc:
+        raise ValueError("EP_ORDER_TC differs from selected testcase")
+    rounds = int(os.environ.get("EP_ORDER_ROUNDS", os.environ.get("M1_ROUNDS", "1000")))
+    seed = int(os.environ.get("EP_ORDER_SEED", os.environ.get("M1_SEED", "101")))
+    if not 1 <= rounds <= 1000000 or not 0 <= seed <= 2147483647:
+        raise ValueError("order rounds/seed outside supported range")
+    roles = 4 if tc == 259 else 3 if tc == 263 else 1 if tc == 254 else 2
+    minimum = 2 if sockets == 2 or (nodes == 2 and roles > 2) or tc in (254, 260, 261) else 1
+    threads = max(minimum, int(os.environ.get("M1_THREADS_PER_NODE", minimum)))
+    if threads not in (1, 2, 4):
+        raise ValueError("M1_THREADS_PER_NODE must be 1, 2 or 4")
+    if tc == 254 and variant == "migration" and threads == 4:
+        raise ValueError("TC254 migration requires an unused CPU3 context")
+    if tc == 261:
+        roles = nodes * threads
+    cpus = [0, 2] if sockets == 2 and threads == 2 else list(range(threads))
+    mapping = [(role, role % nodes, (cpus[role // nodes] // 2 if sockets == 2 else 0),
+                cpus[role // nodes]) for role in range(roles)]
+    requested = os.environ.get("EP_ORDER_ROLE_MAP")
+    if requested:
+        mapping = [tuple(map(int, item.split(":"))) for item in requested.split(",")]
+        if (len(mapping) != roles or any(len(item) != 4 for item in mapping) or
+                {item[0] for item in mapping} != set(range(roles)) or
+                len({(item[1], item[3]) for item in mapping}) != roles or
+                any(not 0 <= n < nodes or s != (c // 2 if sockets == 2 else 0) or
+                    c not in cpus for _, n, s, c in mapping)):
+            raise ValueError("invalid physical role mapping")
+    if "EP_ORDER_ROLES" in os.environ and int(os.environ["EP_ORDER_ROLES"]) != roles:
+        raise ValueError("EP_ORDER_ROLES differs from required physical role count")
+    return dict(tc=tc, variant=variant, domain=domain, rounds=rounds, seed=seed,
+                roles=roles, nodes=nodes, sockets=sockets, threads=threads,
+                role_map=",".join(":".join(map(str, item)) for item in mapping),
+                cpus_per_node=4,
+                expected_cpus=",".join("%d:%d" % (n, c) for n in range(nodes) for c in range(4)),
+                expected_homes=",".join(str(n * sockets + s) for n in range(nodes) for s in range(sockets)))
 
 # ── Output parser ─────────────────────────────────────────────────
 _RE_READ_VAL = re.compile(
@@ -3281,6 +3372,29 @@ def verify_tc235(reads, lines):
     return True, f"TC235 PASSED: {planes * 1024} catalog/KV operations", []
 
 
+def verify_mesi_micro(tc, reads, lines):
+    phases = {236: ("retained_shared_read_service", 16),
+              237: ("retained_owner_write_service", 128),
+              238: ("clean_sharer_supply_service", 16),
+              239: ("permission_reuse_batch_service", 256),
+              240: ("same_address_fanin_service", 16)}
+    first = 2 if tc == 238 else 1 if tc == 240 else 0
+    reads_per_plane = 256 if tc == 239 else 16
+    passed, message, failures, planes = verify_ha_extended_base(
+        reads, lines, f"HAE{tc - 230:02d}",
+        lambda p: (p - first) * reads_per_plane)
+    if not passed:
+        return passed, message, failures
+    phase, operations = phases[tc]
+    if planes <= first or not valid_timer_set(
+            timer_records(lines, phase), range(first, planes), operations):
+        return False, f"TC{tc} FAILED: invalid microbenchmark timer set", []
+    counts = Counter(read["node"] for read in reads)
+    if counts != Counter({p: reads_per_plane for p in range(first, planes)}):
+        return False, f"TC{tc} FAILED: invalid per-plane reads {counts}", []
+    return True, f"TC{tc} PASSED: isolated MESI/VI service", []
+
+
 def verify_o3_exact_reads(tc_id, reads, expected_count):
     mismatches = [read for read in reads if read["verdict"] != "MATCH"]
     if mismatches:
@@ -3396,6 +3510,11 @@ VERIFIERS = {
     233: verify_tc233,
     234: verify_tc234,
     235: verify_tc235,
+    236: lambda reads, lines: verify_mesi_micro(236, reads, lines),
+    237: lambda reads, lines: verify_mesi_micro(237, reads, lines),
+    238: lambda reads, lines: verify_mesi_micro(238, reads, lines),
+    239: lambda reads, lines: verify_mesi_micro(239, reads, lines),
+    240: lambda reads, lines: verify_mesi_micro(240, reads, lines),
     300: lambda reads, lines: verify_o3_exact_reads(300, reads, 2),
     301: lambda reads, lines: verify_o3_exact_reads(301, reads, 2),
     302: lambda reads, lines: verify_o3_exact_reads(302, reads, 32),
@@ -3403,14 +3522,28 @@ VERIFIERS = {
 }
 
 def verify_testcase(tc_id, reads, lines):
+    if tc_id in ORDER_TESTCASES:
+        from memory_order_verify import verify
+        return verify(tc_id, lines)
+    if 241 <= tc_id <= 248:
+        from atomic_verify import verify_atomic
+        return verify_atomic(tc_id, lines)
+    if tc_id in (251, 252, 255):
+        from se_primitives_verify import verify_interference
+        return verify_interference(tc_id, lines)
+    if tc_id in (249, 250, 253):
+        from se_primitives_verify import verify_llsc
+        return verify_llsc(tc_id, lines)
     if tc_id in VERIFIERS:
         return VERIFIERS[tc_id](reads, lines)
     return False, f"FAILED: unknown test case TC{tc_id}", []
 
 # ── Compilation ───────────────────────────────────────────────────
-def compile_workload(tc_name, num_nodes=3, hybrid=False):
+def compile_workload(tc_name, num_nodes=3, hybrid=False, num_sockets=None):
     if tc_name.startswith("/") and os.path.isfile(tc_name):
         return tc_name
+    if not os.path.exists("/.dockerenv"):
+        raise RuntimeError("workload compilation requires Docker ubcc-dev:ubuntu20.04")
     elf_path = os.path.join(WORKLOAD_DIR, tc_name + ".elf")
     src_path = os.path.join(WORKLOAD_DIR, tc_name + ".c")
     if not os.path.exists(src_path):
@@ -3432,15 +3565,24 @@ def compile_workload(tc_name, num_nodes=3, hybrid=False):
         "e2e_tc100_8n2s_batch_rs",
         "e2e_tc101_8n2s_direct_fwd",
     }
-    num_sockets = "2" if tc_name in dual_socket_tcs else "1"
+    num_sockets = str(num_sockets or os.environ.get("NUM_SOCKETS", "2" if tc_name in dual_socket_tcs else "1"))
     cmd = [
         cc, "-static", "-O0", "-g",
         f"-DNUM_NODES={num_nodes}", f"-DNUM_SOCKETS={num_sockets}",
         "-I", WORKLOAD_DIR,
         "-o", elf_path, src_path,
     ]
+    if tc_name in [TESTCASES[t] for t in range(241,249)]:
+        cmd.insert(1,"-march=armv8.1-a+lse")
+    if tc_name in [TESTCASES[t] for t in ORDER_TESTCASES]:
+        cmd[cmd.index("-O0")] = "-O2"
+        cmd.insert(1, "-march=armv8.1-a+lse")
     if hybrid:
         cmd.insert(-3, "-DE2E_TC143_HYBRID_SWITCH=1")
+    for tc in (249, 250, 251, 252, 253, 255):
+        if tc_name == TESTCASES[tc]:
+            from se_primitives_verify import configured_rounds
+            cmd.insert(1, f"-DSE_ROUNDS={configured_rounds(tc)}")
     print(f"  Compiling: {' '.join(cmd)}", flush=True)
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
@@ -3568,7 +3710,20 @@ def gem5_config_main():
 
     if _args.cpu_model == "hybrid" and (
             _args.node_id < 0 or _args.tc != 143):
-        _parser.error("cpu-model hybrid is supported only for split-mode TC143")
+        _parser.error("cpu-model hybrid requires split-mode TC143")
+    _order = None
+    if _args.tc in ORDER_TESTCASES:
+        try:
+            _order = memory_order_config(_args.tc, _args.num_nodes or 2, _args.num_sockets or 1)
+        except (ValueError, IndexError) as exc:
+            _parser.error(str(exc))
+        if _args.cpu_model != "o3":
+            _parser.error("Phase1 measurement contract requires --cpu-model=o3")
+        _args.num_nodes = _order["nodes"]
+        _args.num_sockets = _order["sockets"]
+        os.environ["EP_OUTER_ORDER"] = "1"
+        os.environ["EP_ORDER_DOMAIN"] = _order["domain"]
+    _needs_switch_cpus = _args.cpu_model == "hybrid"
 
     # Phase 0.3: map script args to env vars for SimObject params
     # (precedes Ruby system creation so SimObjects see them in init)
@@ -3612,7 +3767,9 @@ def gem5_config_main():
         tc_name = "(precompiled)"
     elif _args.tc in TESTCASES:
         tc_name = TESTCASES[_args.tc]
-        binary = compile_workload(tc_name, hybrid=_args.cpu_model == "hybrid")
+        binary = compile_workload(tc_name, num_nodes=_args.num_nodes or 3,
+                                  hybrid=_args.cpu_model == "hybrid",
+                                  num_sockets=_args.num_sockets or None)
         if not binary:
             sys.exit(1)
     elif _args.all:
@@ -3740,6 +3897,15 @@ def gem5_config_main():
         },
         "metadata_bytes": _args.ubcc_metadata_size,
     }
+    if _order:
+        _manifest["order"] = _order
+        _manifest["setup_cpu"] = "o3"
+        _manifest["measurement_cpu"] = "o3"
+        _manifest["setup_cpu_model"] = _manifest["setup_cpu"]
+        _manifest["measurement_cpu_model"] = "o3"
+        _manifest["switches_expected"] = 0
+        _manifest["cpu_roles"] = _order["role_map"]
+        _manifest["shareability"] = "Normal-ISH" if _order["domain"] == "wide-ISH" else "Normal-OSH"
     _manifest_marker = ("[PROCESS-MANIFEST-SETUP]" if
                         _args.cpu_model == "hybrid" else
                         "[PROCESS-MANIFEST]")
@@ -3785,6 +3951,8 @@ def gem5_config_main():
     cpu_class = ArmO3CPU if _args.cpu_model == "o3" else ArmTimingSimpleCPU
     for i in range(TOTAL_CPUS):
         cpu = cpu_class(cpu_id=i)
+        if _order:
+            cpu.socket_id = (i % CPUS_PER_NODE) // 2 if _cfg_num_sockets == 2 else 0
         cpu.clk_domain = SrcClockDomain(
             clock="2GHz",
             voltage_domain=system.clk_domain.voltage_domain)
@@ -3818,6 +3986,18 @@ def gem5_config_main():
         proc.executable = binary
         proc.cwd = os.getcwd()
         proc.cmd = [binary, str(node_id), str(global_cpu_index)]
+        if _args.tc in (249, 250, 251, 252, 253, 255):
+            proc.cmd += [os.environ.get("EP_SE_TEST_ROUNDS", "100000" if _args.tc in (249, 253) else "5000")]
+        if 241 <= _args.tc <= 248:
+            proc.cmd += [os.environ.get("M1_ROUNDS",os.environ.get("EP_SE_TEST_ROUNDS","1000")),
+                         os.environ.get("M1_THREADS_PER_NODE","1"),
+                         os.environ.get("M1_ENTRY","lse"),
+                         os.environ.get("M1_SEED","101"),
+                          os.environ.get("M1_SCENARIO","all")]
+        if _order:
+            proc.cmd += [str(_order["rounds"]), str(_order["threads"]),
+                         _order["variant"], str(_order["seed"]), _order["domain"],
+                         _order["role_map"], os.environ.get("EP_STORE_QUEUE_CAPACITY", "64")]
         # Q2 FIX: Redirect workload stdout/stderr to files in outdir
         # so the harness can parse [READ_VAL] markers.
         # Default "cout"/"cerr" map to simulator terminal (not files).
@@ -3832,11 +4012,13 @@ def gem5_config_main():
     # CPUs are parented by the system but are deliberately absent from Ruby
     # creation/connection: BaseCPU::takeOverFrom transfers the active Timing
     # CPU's instruction/data ports at each switch.
-    if _args.cpu_model == "hybrid":
+    if _needs_switch_cpus:
         for i, cpu in enumerate(cpus):
-            if i % CPUS_PER_NODE not in (0, 2):
+            _active_ids = [0, 2]  # TC143 hybrid only; order cases never switch.
+            if i % CPUS_PER_NODE not in _active_ids:
                 continue
-            future = ArmO3CPU(switched_out=True, cpu_id=i)
+            _future_class = ArmO3CPU
+            future = _future_class(switched_out=True, cpu_id=i)
             future.system = system
             future.clk_domain = cpu.clk_domain
             future.workload = cpu.workload
@@ -4115,6 +4297,15 @@ def gem5_config_main():
     # the ubio process.
 
     m5.instantiate()
+    _manifest["actual_cpu_models"] = [type(cpu).__name__ for cpu in cpus]
+    _manifest["actual_cpu_types"] = [cpu.type for cpu in cpus]
+    print("[PROCESS-MANIFEST-INSTANTIATED] " + json.dumps(
+        _manifest, separators=(",", ":"), sort_keys=True), flush=True)
+    # Seed every physical data endpoint, including inactive CPUs, before any
+    # simulate/drain. Future models retain the same cpu_id and take over these
+    # existing Sequencer ports, so their shared endpoints keep this mapping.
+    for cpu in cpus:
+        cpu.data_sequencer.setOuterOrderCpu(int(cpu.cpu_id))
     print(f"[FAULT-DEBUG] NODES={NODES} ruby_system type={type(ruby_system)}", flush=True)
 
     _cnt = sum(1 for x in dir(ruby_system)); print(f"[FAULT-DEBUG] attrs={_cnt}", flush=True)
@@ -4125,12 +4316,226 @@ def gem5_config_main():
     print("=" * 60, flush=True)
 
     _switches_observed = 0
-    _timing_active = True
+    _timing_active = _args.cpu_model != "o3"
+    _order_migration = _args.tc == 254 and _order["variant"] == "migration"
+    # TC254 exercises the local CPU/Ruby lifecycle. The experimental plane
+    # rendezvous did not quiesce external Home/EP/transport responsibilities
+    # and must not be advertised as a distributed drain implementation.
+    if _args.tc == 254 and os.environ.get("EP_DISTRIBUTED_DRAIN", "0") != "0":
+        raise RuntimeError("distributed drain unavailable: TC254 supports local CPU/Ruby drain only")
+    if _args.tc == 254:
+        _manifest["lifecycle_drain_scope"] = "local-cpu-ruby"
+        print("[LIFECYCLE-DRAIN-SCOPE] scope=local-cpu-ruby global_quiescence=0", flush=True)
+    _active_cpus = {i: cpu for i, cpu in enumerate(cpus)}
+    _spare_waiting = set()
+    _migration_start_waiting = set()
+    _migration_spare_released = False
+    _worker_ids = ([0, 2] if _cfg_num_sockets == 2 and _order and _order["threads"] == 2
+                   else list(range(_order["threads"])) if _order else [])
+    _migration_workers = {i for i in _active_cpus if i % CPUS_PER_NODE in _worker_ids}
+    _spare_expected = {i for i in _active_cpus if _order_migration and i % CPUS_PER_NODE == 3}
+    _migration_workers_released = False
+    _context_waiting = {}
+    _b_ready = set()
+    _controls_observed = Counter()
+    _control_sequence = 0
+
+    def _phase1_method(cpu, name, *args):
+        method = getattr(cpu, name, None)
+        if method is None:
+            raise RuntimeError("required real lifecycle interface %s missing on %s" % (name, cpu))
+        return method(*args)
+
+    def _control_log(event, index, round_id, **extra):
+        nonlocal _control_sequence
+        _control_sequence += 1
+        record = dict(tc=_args.tc, session=os.environ.get("M1_SESSION_ID", "0"),
+                      event=event, round=round_id, node=BUILD_NODES[index // CPUS_PER_NODE],
+                      cpu=index % CPUS_PER_NODE, socket=(index % CPUS_PER_NODE) // 2
+                       if _cfg_num_sockets == 2 else 0, tick=int(m5.curTick()),
+                       eventSeq=_control_sequence,
+                       phase="cold" if event.startswith("drain") and
+                             round_id == _order["rounds"] else "main")
+        record.update(extra)
+        print("[ORDER-CONTROL] " + " ".join("%s=%s" % item for item in record.items()), flush=True)
+
+    def _capture_pre_drain_suspended():
+        # O3 drain temporarily activates every suspended context so its
+        # pipeline can retire. Record the architectural state first: a guest
+        # thread suspended inside sync_wait must stay parked across an
+        # unrelated drain, otherwise its next sync_wait calls return through
+        # the still-populated wait set and the round counter runs ahead of the
+        # distributed barrier generation.
+        return {i for i in sorted(_active_cpus)
+                if _phase1_method(_active_cpus[i],
+                                  "phase1ContextSuspended", 0)}
+
+    def _resume_drained(index, round_id, destination=None,
+                        pre_suspended=()):
+        from _m5.drain import DrainManager
+        manager = DrainManager.instance()
+        if not manager.isDrained():
+            raise RuntimeError("lifecycle resume requires a fully drained system")
+        target = index if destination is None else destination
+        # Restore genuinely parked contexts before manager.resume(): migration
+        # spares (otherwise they execute op11 twice) and guest barrier waiters
+        # that the drain temporarily woke.
+        restore = {i for i in pre_suspended
+                   if i != target and i not in _spare_waiting}
+        for parked in sorted(_spare_waiting):
+            if parked != target:
+                _phase1_method(_active_cpus[parked], "phase1SuspendContext", 0)
+        for parked in sorted(restore):
+            _phase1_method(_active_cpus[parked], "phase1SuspendContext", 0)
+        manager.resume()
+        _control_log("resume", index, round_id)
+        _phase1_method(_active_cpus[target], "phase1ActivateContext", 0)
+        # DrainManager only reactivates ThreadContext::Active threads. A sibling
+        # worker on the same socket may have been quiesced by the drain; make
+        # sure both intra-node worker contexts resume before the next barrier.
+        # Contexts restored above are intentionally parked and must not be
+        # activated here.
+        for _i in sorted(_active_cpus):
+            if (_i == target or _i in _spare_waiting or _i in restore or
+                    (destination is not None and _i == index) or
+                    _i % CPUS_PER_NODE not in _worker_ids):
+                continue
+            try:
+                _phase1_method(_active_cpus[_i], "phase1ActivateContext", 0)
+            except RuntimeError:
+                pass
+        _control_log("activate", target, round_id, source_cpu=index % CPUS_PER_NODE)
+
     while True:
         exit_event = m5.simulate()
         cause = exit_event.getCause()
+        if cause.startswith(("order-drain-begin:", "order-drain-end:")):
+            raise RuntimeError("unsupported distributed drain control: " + cause)
+        if _order and cause.startswith("order-control:"):
+            _parts = cause.split(":")
+            if len(_parts) != 4:
+                raise RuntimeError("malformed real order control exit: " + cause)
+            _event, _round, _index = _parts[1], int(_parts[2]), int(_parts[3])
+            if _index not in _active_cpus:
+                raise RuntimeError("order control references unknown CPU " + str(_index))
+            _current = _active_cpus[_index]
+            _controls_observed[_event] += 1
+            _control_log(_event + "-begin", _index, _round)
+            if _event in ("migration-start", "migration-spare"):
+                if not _order_migration:
+                    raise RuntimeError("unexpected migration control")
+                if _event == "migration-spare" and _migration_spare_released:
+                    # The spare's second op11 is the post-takeover re-park. It
+                    # is emitted only after migration-finish has restored and
+                    # activated the spare context; let the syscall return so
+                    # the spare reaches its real _exit_program instead of
+                    # waiting forever for another release.
+                    pass
+                else:
+                    if _migration_workers_released:
+                        raise RuntimeError("unexpected/duplicate migration startup")
+                    _phase1_method(_current, "phase1SuspendContext", 0)
+                    if _event == "migration-spare":
+                        if _index not in _spare_expected or _index in _spare_waiting:
+                            raise RuntimeError("unexpected/duplicate migration spare")
+                        _spare_waiting.add(_index)
+                    else:
+                        if _index not in _migration_workers or _index in _migration_start_waiting:
+                            raise RuntimeError("unexpected/duplicate migration worker")
+                        _migration_start_waiting.add(_index)
+                    if _migration_start_waiting == _migration_workers and _spare_waiting == _spare_expected:
+                        for _i in _migration_start_waiting:
+                            _phase1_method(_active_cpus[_i], "phase1ActivateContext", 0)
+                        _migration_workers_released = True
+            elif _event == "migration-finish":
+                if not _order_migration or _migration_spare_released:
+                    raise RuntimeError("unexpected/duplicate migration spare release")
+                # A migration swaps the spare's architectural context through
+                # the source CPU at every hop. Once the workload has migrated
+                # back for good, terminate the parked spare through the real
+                # CPU halt/exit path; resuming it would execute whatever stale
+                # state the last swap left behind (including guest barriers).
+                for _i in _spare_waiting:
+                    _phase1_method(_active_cpus[_i], "phase1HaltContext", 0)
+                _migration_spare_released = True
+            elif _event == "b-ready":
+                _phase1_method(_current, "phase1SuspendContext", 0)
+                _b_ready.add((_round, _index))
+                _a = (_index // CPUS_PER_NODE) * CPUS_PER_NODE
+                if _round in _context_waiting:
+                    _phase1_method(_current, "phase1ActivateContext", 0)
+            elif _event == "context":
+                _phase1_method(_current, "phase1SuspendContext", 0)
+                _context_waiting[_round] = _index
+                _b = _index + (2 if _cfg_num_sockets == 2 else 1)
+                if (_round, _b) in _b_ready:
+                    _phase1_method(_active_cpus[_b], "phase1ActivateContext", 0)
+            elif _event == "b-reserved":
+                if _round not in _context_waiting:
+                    raise RuntimeError("B reserved before A context suspension")
+                _a = _context_waiting.pop(_round)
+                _b_ready.discard((_round, _index))
+                # B stays active: suspending it would destroy its fresh monitor.
+                _phase1_method(_active_cpus[_a], "phase1ActivateContext", 0)
+            elif _event == "drain":
+                _phase1_method(_current, "phase1SuspendContext", 0)
+                _pre_drain_suspended = _capture_pre_drain_suspended()
+                m5.drain()
+                _phase1_method(_current, "phase1DrainClosed", 0)
+                _control_log("drain-closed", _index, _round)
+                _resume_drained(_index, _round,
+                                pre_suspended=_pre_drain_suspended)
+            elif _event == "pending-ll":
+                # CPU emitted this exit only after acceptance of the delayed LL.
+                _phase1_method(_current, "phase1SuspendContext", 0)
+                _phase1_method(_current, "phase1ReleasePendingLl")
+                _phase1_method(_current, "phase1ActivateContext", 0)
+            elif _event == "migration":
+                # Execution context moves to a different already-connected O3
+                # CPU/Sequencer. Single-socket topologies migrate within socket0;
+                # two-socket topologies migrate socket0->socket1.
+                _target_socket = 1 if _cfg_num_sockets == 2 else 0
+                _phase1_method(_current, "phase1SuspendContext", 0)
+                _pre_drain_suspended = _capture_pre_drain_suspended()
+                m5.drain()
+                _phase1_method(_current, "phase1DrainClosed", 0)
+                _control_log("drain-closed", _index, _round)
+                _phase1_method(_current, "phase1SuspendContext", 0)
+                for _parked in sorted(_spare_waiting):
+                    _phase1_method(_active_cpus[_parked], "phase1SuspendContext", 0)
+                _destination = int(_phase1_method(_current, "phase1MigrateContext", _target_socket, _round))
+                if (_destination not in _active_cpus or _destination == _index or
+                    (_destination % CPUS_PER_NODE // 2 if _cfg_num_sockets == 2 else 0) != _target_socket):
+                    raise RuntimeError("migration did not return a distinct physical destination CPU")
+                _resume_drained(_index, _round, _destination,
+                                pre_suspended=_pre_drain_suspended)
+                _spare_waiting.discard(_destination)
+                _spare_waiting.add(_index)
+            elif _event == "migration-return":
+                _phase1_method(_current, "phase1SuspendContext", 0)
+                _pre_drain_suspended = _capture_pre_drain_suspended()
+                m5.drain()
+                _phase1_method(_current, "phase1DrainClosed", 0)
+                _control_log("drain-closed", _index, _round)
+                _phase1_method(_current, "phase1SuspendContext", 0)
+                for _parked in sorted(_spare_waiting):
+                    _phase1_method(_active_cpus[_parked], "phase1SuspendContext", 0)
+                _destination = int(_phase1_method(_current, "phase1MigrateContext", 0, _round))
+                if (_destination not in _active_cpus or _destination == _index or
+                    (_destination % CPUS_PER_NODE // 2 if _cfg_num_sockets == 2 else 0) != 0):
+                    raise RuntimeError("migration did not restore a real socket0 CPU")
+                _resume_drained(_index, _round, _destination,
+                                pre_suspended=_pre_drain_suspended)
+                _spare_waiting.discard(_destination)
+                _spare_waiting.add(_index)
+            else:
+                raise RuntimeError("unsupported real order control exit " + _event)
+            _control_log(_event + "-end", _index, _round)
+            continue
         if _args.cpu_model != "hybrid" or cause != "switchcpu":
             break
+        if _order:
+            raise RuntimeError("Phase1 forbids runtime CPU model switching")
         # Setup workers on local CPU 1/3 have exited after the full-worker
         # barrier. Switch only the two live socket-primary contexts (0/2).
         if _timing_active:
@@ -4144,9 +4549,22 @@ def gem5_config_main():
               f"active={'timing' if _timing_active else 'o3'}", flush=True)
     _manifest["switches_observed"] = _switches_observed
     _manifest["final_cpu"] = "timing" if _timing_active else "o3"
+    _manifest["final_cpu_model"] = _manifest["final_cpu"]
     _manifest["hybrid_switches_complete"] = (
         _args.cpu_model != "hybrid" or
         _switches_observed == _manifest["switches_expected"])
+    if _order:
+        _manifest["order_controls"] = dict(_controls_observed)
+        _manifest["final_cpu"] = "timing" if _timing_active else "o3"
+        _manifest["order_controls_complete"] = (
+            not _context_waiting and _switches_observed == 0 and
+            (not _order_migration or (_migration_workers_released and
+                                     _migration_spare_released and
+                                     _spare_waiting == _spare_expected)))
+        print("[PROCESS-MANIFEST-FINAL] " + json.dumps(
+            _manifest, separators=(",", ":"), sort_keys=True), flush=True)
+        if not _manifest["order_controls_complete"]:
+            raise RuntimeError("incomplete real order lifecycle controls")
     if _args.cpu_model == "hybrid":
         print("[PROCESS-MANIFEST] " + json.dumps(
             _manifest, separators=(",", ":"), sort_keys=True), flush=True)
@@ -4156,6 +4574,53 @@ def gem5_config_main():
               flush=True)
         sys.exit(1)
     print(f"SIM_CAUSE={cause}", flush=True)
+    if _local_node >= 0 and (_order or os.environ.get('EP_SE_PRIMITIVES') == '1'):
+        import time as _close_time
+        _close_started = _close_time.monotonic()
+        _close_budget = int(os.environ.get('EP_OBSERVATION_TIMEOUT', '600'))
+        _close_max = int(os.environ.get('EP_OBSERVATION_MAX', '1200'))
+        _close_deadline = _close_started + _close_budget
+        _previous_pending = sum(cpu.data_sequencer.exitResponsibilities() for cpu in cpus)
+        _initial_pending, _retired_pending = _previous_pending, 0
+        _last_pending_progress = None
+        _last_close_receipt = 0
+        def _close_receipt(pending):
+            _root = os.environ.get('LOG_BASE')
+            if not _root: return
+            _path = os.path.join(_root, f'observation-node{_local_node}.json')
+            _temp = _path + '.tmp'
+            with open(_temp, 'w') as _f:
+                json.dump(dict(node=_local_node, guest_done=_close_started,
+                    monotonic=_close_time.monotonic(), initial_pending=_initial_pending,
+                    pending=pending, retired=_retired_pending,
+                    last_progress=_last_pending_progress, budget_sec=_close_budget,
+                    cpu_pending=[cpu.data_sequencer.exitResponsibilities() for cpu in cpus]), _f)
+            os.replace(_temp, _path)
+        _close_receipt(_previous_pending)
+        print('[EXIT-RESPONSIBILITY] phase=BEGIN', flush=True)
+        while any(cpu.data_sequencer.exitResponsibilities() for cpu in cpus):
+            _now = _close_time.monotonic()
+            _pending = sum(cpu.data_sequencer.exitResponsibilities() for cpu in cpus)
+            if _pending < _previous_pending:
+                _retired_pending += _previous_pending - _pending
+                _last_pending_progress = _now
+                _elapsed = _now - _close_started
+                _close_budget = min(_close_max, max(_close_budget,
+                    _elapsed + 2 * _pending * _elapsed / _retired_pending + 30))
+                _close_deadline = _close_started + _close_budget
+            _previous_pending = _pending
+            if _now - _last_close_receipt >= 1:
+                _close_receipt(_pending)
+                _last_close_receipt = _now
+            if _close_time.monotonic() >= _close_deadline:
+                _close_receipt(_pending)
+                raise RuntimeError('OBSERVATION_TIMEOUT: pending responsibility ' + str(_pending))
+            # Pump only while the same predicate used by NODE-STATE is nonzero.
+            # No cache clearing, arbitrary sleep or post-TERMINATE drain.
+            m5.simulate(1000000)
+        _retired_pending += _previous_pending
+        _close_receipt(0)
+        print('[EXIT-RESPONSIBILITY] phase=COMPLETE pending=0', flush=True)
 
     # ── Split mode: this process owns a single node; it does NOT have the
     #    other nodes' outputs, so verification happens in the orchestrator
@@ -4245,6 +4710,9 @@ def runner_main():
         print("Usage: python3 test_e2e.py --tc <N> | --all")
         sys.exit(1)
 
+    if not os.path.exists("/.dockerenv"):
+        parser.error("simulation requires Docker ubcc-dev:ubuntu20.04")
+
     if not os.path.exists(GEM5_BIN):
         print(f"ERROR: gem5 binary not found: {GEM5_BIN}")
         sys.exit(1)
@@ -4258,6 +4726,17 @@ def runner_main():
 
         outdir = os.path.join(args.outdir, f"tc{tc_id}")
         os.makedirs(outdir, exist_ok=True)
+
+        if tc_id in ORDER_TESTCASES:
+            topology = os.environ.get("EP_ORDER_TOPOLOGY", "2n1s")
+            if topology not in ("2n1s", "8n1s", "2n2s"):
+                parser.error("EP_ORDER_TOPOLOGY must be 2n1s, 8n1s or 2n2s")
+            env = os.environ.copy()
+            env.setdefault("LOG_BASE", os.path.abspath(outdir))
+            proc = subprocess.run(["bash", os.path.join(SCRIPT_DIR, "run_multi.sh"),
+                                   "--" + topology, str(tc_id)], env=env)
+            results[tc_id] = proc.returncode == 0
+            continue
 
         cmd = [
             GEM5_BIN,
@@ -4359,7 +4838,7 @@ def verify_split_main():
         if os.path.exists(path):
             with open(path, errors="replace") as f:
                 for line in f:
-                    if ("[UBFAULT]" in line or
+                    if (args.tc in ORDER_TESTCASES or "[UBFAULT]" in line or
                         "[ResidentDirStats]" in line or
                         "[UBCC-STATS]" in line or
                         "[UBCC-NAIVE-EVICT]" in line or

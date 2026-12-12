@@ -2,24 +2,24 @@
   "pairs": [
     {
       "docx": "docs/design/cc_ep_protocol_overview.docx",
-      "docx_sha256": "b81d59fef62094dd6fd2c08a5f47cdc9aa21f3b3f7ad20b1258175bd5ee3da24",
-      "embedded_source_sha256": "45b86e3b9d0f311ec5eb462352adc7d0fd16dc9dbcd863aeb7933d29e3642d38",
+      "docx_sha256": "f499a33a8ce019022b2ac8948488d97b57c9f9aace0553dbe1c5a30121edf1d5",
+      "embedded_source_sha256": "2249bc0e3fa1ab763aad5cac3e4b91eef4256dc85ac618805a70abc42b1400d3",
       "markdown": "docs/design/cc_ep_protocol_overview.md",
-      "markdown_sha256": "45b86e3b9d0f311ec5eb462352adc7d0fd16dc9dbcd863aeb7933d29e3642d38"
+      "markdown_sha256": "2249bc0e3fa1ab763aad5cac3e4b91eef4256dc85ac618805a70abc42b1400d3"
     },
     {
       "docx": "docs/design/cc_ep_deliverable2_verification_reliability_ha.docx",
-      "docx_sha256": "0b8d469d014ca21ec7d957975eb216eebed3022883686c15418dc46c130d4f88",
-      "embedded_source_sha256": "e5938ab950877ab507b6be519faaa82809752ce7d2fc873dcb3a617a8fe0c0cd",
+      "docx_sha256": "6e7383ea62315849d5063d00650732f26896182acc5f2d29c1aea1cee6e87adb",
+      "embedded_source_sha256": "b7c1e6894a5411b10c2387e6a00018345ec35e8bf839f717bdda75162a5c6b93",
       "markdown": "docs/design/cc_ep_deliverable2_verification_reliability_ha.md",
-      "markdown_sha256": "e5938ab950877ab507b6be519faaa82809752ce7d2fc873dcb3a617a8fe0c0cd"
+      "markdown_sha256": "b7c1e6894a5411b10c2387e6a00018345ec35e8bf839f717bdda75162a5c6b93"
     },
     {
       "docx": "docs/design/cc_ep_deliverable3_performance_api.docx",
-      "docx_sha256": "8cefe20e7c2300a43e113350ffac704af343d86d2f32ff18bb7b4158ada2f240",
-      "embedded_source_sha256": "be2eb0f3b7d88f7ca8a9e524f7709759ef62c51e99ff2174f22e4a794a1086e8",
+      "docx_sha256": "7ce30197d7ab46141a90bbc2109b0cd4582e396dcd0270571beff06f616b1ee6",
+      "embedded_source_sha256": "48338faf4e42644da19b0a81c61ded8793f630e65fc6680ccf856113e7e1a1d2",
       "markdown": "docs/design/cc_ep_deliverable3_performance_api.md",
-      "markdown_sha256": "be2eb0f3b7d88f7ca8a9e524f7709759ef62c51e99ff2174f22e4a794a1086e8"
+      "markdown_sha256": "48338faf4e42644da19b0a81c61ded8793f630e65fc6680ccf856113e7e1a1d2"
     }
   ],
   "schema_version": 1

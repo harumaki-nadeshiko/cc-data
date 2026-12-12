@@ -14,8 +14,8 @@ struct Capture : UBCCOutboundIf {
         invalidates.push_back(m); return true;
     }
     bool sendUpgradeAckNotify(const CoherenceMessage &) override {
-        assert(false && "combined RU must not send an upgrade notification");
-        return false;
+        assert(!std::getenv("UBCC_RU_COMBINE") || std::strcmp(std::getenv("UBCC_RU_COMBINE"),"1"));
+        return true;
     }
     bool sendUpgradeResp(const CoherenceMessage &) override { return true; }
     bool sendGrantPush(const CoherenceMessage &m) override {
@@ -50,9 +50,25 @@ int main()
     };
     assert(static_cast<int>(read(id)) < 0);
     if (!enabled) {
+        assert(read(id)==UBCC_OuterGrantType::SplitRequired);
         assert(out.invalidates.empty() && out.grants.empty());
         assert(c.getEpochForLine(pa) == epoch);
-        std::puts("ru_combine_test: PASS OFF (legacy existing-sharer rejection)");
+        // No unique grant exists. Recover using actual Shared/Clear then a
+        // separate permission-only Upgrade/Done; never call shutdown.
+        constexpr uint64_t dataId=id+1, upgradeId=id+2;
+        assert(c.processOuterRequest(pa,UBCC_OuterReqType::GlobalReadShared,
+            false,2,0,epoch,dataId)==UBCC_OuterGrantType::GlobalGrantShared);
+        assert(c.processClear(pa,2,epoch,dataId));
+        assert(c.getOwnerForLine(pa)==-1);
+        assert(c.processOuterUpgradeReq(pa,2,epoch+1,upgradeId,1,
+            UBCC_UpgradeCause::LocalStoreUpgrade,nullptr,nullptr,0));
+        assert(out.invalidates.size()==2);
+        assert(c.processInvalidationAck(pa,0,epoch+1,upgradeId));
+        assert(c.processInvalidationAck(pa,1,epoch+1,upgradeId));
+        assert(c.getEpochForLine(pa)==epoch+1);
+        assert(c.processOuterUpgradeDone(pa,2,epoch+1,upgradeId,0));
+        assert(c.getOwnerForLine(pa)==2 && c.getEpochForLine(pa)==epoch+2);
+        std::puts("ru_combine_test: PASS OFF (SplitRequired -> RS/Clear -> Upgrade/Done)");
         return 0;
     }
     assert(out.invalidates.size() == 2 && out.grants.empty());

@@ -6,21 +6,42 @@
 
 ## 目录
 
-1. 验证目标与结论
-2. 验证方法
-3. 形式化验证结果
-4. 可靠性机制
-5. 丢包、重复、乱序故障结果
-6. HA 理论与仿真参考比较
-7. 处理器乱序与拓扑验证
-8. 验证规模与范围对照
-9. 交付内容
-10. 总结
-附录 A 形式化模型清单
-附录 B 模型与实现对应关系
-附录 C 故障资格矩阵索引
-附录 D 术语表
-附录 E 参考文献
+<!-- WORD_TOC -->
+
+<!-- PAGEBREAK -->
+
+## 术语与缩略语
+
+| 术语 | 说明 |
+|---|---|
+| UBCC 方案 | 采用独立 Outer 一致性层和分层目录的跨节点一致性体系结构 |
+| UBCC 控制器 | 维护全局目录并执行同址事务仲裁的控制器组件 |
+| Home UBCC 控制器 | 由地址映射选定、负责目标地址目录和提交的控制器实例 |
+| EP-RNF | 代表 Outer 域参与节点内 snoop 的端点 |
+| ResidentDir | SRAM 驻留目录 |
+| H64 Backstore | 位于 metadata DRAM、保存冷目录元数据的 64 B bucket 哈希表 |
+| TLA+ | 用于描述并检查协议状态与动作的形式化语言 |
+| O3 | Out-of-Order，乱序执行并按架构顺序提交的处理器模型；用于验证乱序条件下的同步与一致性语义 |
+| Safety | 所有可达状态均满足的不变量 |
+| epoch | 区分同址新旧事务的单调序号 |
+| reqId | 标识具体请求的事务编号 |
+| stable tuple | 重试期间保持不变的事务身份 |
+| tombstone | 已完成事务的幂等确认记录 |
+| partial Ack | 目标集合中部分节点已经完成确认 |
+| burst | 同一地址的短时间突发请求 |
+| multi-source | 多个节点同时作为来源返回 Ack |
+| Near-outstanding | 请求数接近控制器 outstanding 上限 |
+| LOSS / DELAY / DUP / REORDER | 消息丢失、延迟、重复、乱序四类传输故障 |
+| ubsim | 组织仿真模块装载、运行与集成的框架 |
+| Liveness | 在公平调度和消息最终可达条件下，事务能够持续推进并最终完成的性质 |
+| G_I/G_S/G_E/G_M | 全局目录的无副本、共享只读、干净独占、修改独占稳定状态 |
+| Clear / ClearAck | requester 本地完成后的提交确认 / Home 对该确认的应答 |
+| Recall | 从当前 owner 回收数据或权限 |
+| Invalidate | 使共享副本失效 |
+| focused 模型 | 只对目标机制建模、以显式限定配置域为边界的有界形式化模型 |
+| EP-SNF | 将节点内服务请求接入 Outer 数据路径的端点 |
+| UBAdapter | CHI 端点与 UBIO 消息之间的适配与事务关联组件 |
+| EPBackend | 关联 Recall、写回和本地升级的跨域身份及完成条件的后端 |
 
 <!-- PAGEBREAK -->
 
@@ -70,18 +91,18 @@ UBCC 方案采用分层验证方法：形式化模型验证状态与动作规则
 
 验证模型按职责划分为四层：
 
-1. 目录核心层：定义缓存行在目录的授权与提交规则，包含请求、授权、Clear、Recall、Invalidate 和目录提交；
+1. 目录核心层：定义缓存行在目录的授权与提交规则，包含请求、授权、Clear（requester 本地完成后的提交确认）、Recall（从当前 owner 回收数据或权限）、Invalidate（使共享副本失效）和目录提交；
 2. 并发机制层：处理同一地址上的并发竞争，包含同址 outstanding、waiter、partial Ack 和 snoop 仲裁；
 3. 拓扑隔离层：保证不同地址、节点和 Socket 互不影响，包含多 PA、多节点和多 Socket 状态隔离；
 4. 故障传输层：验证消息不可靠时的恢复，包含消息丢失、重复、延迟和乱序。
 
-各模型分别承担明确的协议论证职责，端到端测试补充数据路径、缓存容量和运行拓扑验证。
+各模型分别承担明确的协议论证职责，端到端测试补充数据路径、缓存容量和运行拓扑验证。其中 focused 模型指只对目标机制建模、并以显式限定的配置域（节点数、地址数、并发主体数）为边界的有界模型；其结论仅在该配置域内成立，与全状态穷举模型互补。
 
 ### 2.2 形式化验证证据层级
 
 | 证据层级 | 当前证据 | 支持的结论 |
 |---|---|---|
-| 当前实现 + 端到端执行 | 协议实现、定向机制测试、O3、多拓扑、性能正确性测试和 G1–G5 | 已执行场景中的数据、权限、收敛与故障恢复结果 |
+| 当前实现 + 端到端执行 | 协议实现、定向机制测试、O3、多拓扑、性能正确性测试和四类传输故障 | 已执行场景中的数据、权限、收敛与故障恢复结果 |
 | 有界 / focused 形式化模型 | 目录核心、传输故障、多 PA/Socket、snoop 仲裁与 waiter 退役模型 | 核心与传输模型的 Safety/Liveness，以及 focused 模型声明的 Safety |
 | 理论分析 | 协议路径、目录组织、HA-VI 结构差异与复杂度解释 | 机制差异、实验结果来源与适用条件 |
 
@@ -236,25 +257,28 @@ Invalidate 使用目标位图和 Ack 位图记录每个节点的完成状态。�
 Recall 和 dirty writeback 使用当前 owner、目录 epoch 和事务身份共同确定权威数据。目录
 提交只在数据和权限路径满足完成条件后发生，保证新 owner 获得最新数据。
 
-### 4.7 可靠性故障仿真模型
+### 4.7 故障模型与术语
 
-可靠性验证采用节点与 Home 持续存活、可恢复传输故障最终解除的模型条件。
+可靠性验证采用节点与 Home 持续存活、可恢复传输故障最终解除的模型条件。故障模型采用公开工具与工业实践的通用传输层故障分类——**丢失、延迟、重复、乱序**。术语、恢复机制、实现对应与验证证据如下：
 
-| 故障类别 | 模型 | 预期恢复机制 | 验证证据 |
-|---|---|---|---|
-| 消息丢失 | 单次或连续丢失可恢复消息 | stable tuple 重试、幂等接收 | G1–G3 |
-| 消息重复 | 同一事务消息重复送达 | Ack 位图、tombstone、重复提交抑制 | G1、G4 |
-| 消息延迟 | 消息晚于后续事务阶段到达 | epoch/reqId 校验、deferred 收敛 | G1、G3、G5 |
-| 消息乱序 | 合法消息以不同顺序到达 | 状态阶段检查与过期消息拒绝 | G1、G4 |
-| 并发压力 | 多 PA、多来源 Ack、Near-outstanding 边界 | 同址串行化、waiter 和 partial Ack | G4 |
+| 术语 | 含义 | 恢复机制 | 实现对应 | 验证证据 |
+|---|---|---|---|---|
+| 消息丢失（loss） | 消息不送达 | stable tuple 重传、幂等接收 | 注入动作 `drop`（丢包） | LOSS |
+| 丢包（drop） | 使消息被丢弃的注入动作 | 同“消息丢失” | `ubio_main.cc` 规则 `Drop` | — |
+| 消息重复（duplicate） | 同一事务消息被多次送达 | Ack 位图、tombstone、重复提交抑制 | 注入动作 `dup`（`Duplicate`） | DUP |
+| 重传（retransmit） | 协议在未确认/超时时的恢复动作（非故障） | 稳定事务身份重发 | stable tuple 重发 | — |
+| 消息延迟（delay） | 消息晚到、但仍送达 | epoch/reqId 校验、deferred 收敛 | 注入动作 `delay`（延迟投递） | DELAY |
+| 消息乱序（reorder） | 合法消息以不同顺序送达 | 状态阶段检查、过期消息拒绝 | 注入动作 `reorder` | REORDER |
+
+**区别与实现区分**：`丢失/丢包` 与 `延迟` 改变“是否/何时送达”；`重复` 与 `乱序` 改变“送达次数/顺序”。实现把 `drop`、`dup`、`delay`、`reorder` 作为四类独立注入动作（可组合），而“重传”是协议侧恢复机制。
 
 ---
 
-## 5. 丢包、重复、乱序故障结果
+## 5. 传输故障资格结果
 
-### 5.1 矩阵设计
+### 5.1 故障模型
 
-丢包、重复、乱序故障矩阵面向可恢复消息传输故障，覆盖基础故障、连续丢失、组合故障、并发压力和多拓扑。
+故障矩阵以四类传输层故障为主轴：消息丢失（loss）、消息延迟（delay）、消息重复（duplicate）、消息乱序（reorder）。覆盖维度为作用对象、故障结构、并发规模和拓扑。用例编号统一为 `<故障类型>-<结构>-<对象>`：单次结构记为 SINGLE、连续记为 SEQ、成对记为 PAIR，多动作组合记为 `MIX-<对象>`；例如 `LOSS-SINGLE-Clear`、`LOSS-SEQ-UpgradeReq`、`LOSS-PAIR-RecallResp`、`REORDER-SINGLE-InvalidateAck`、`DUP-SINGLE-ClearAck`、`MIX-Clear`。
 每项运行同时检查：
 
 - 预期故障规则准确触发；
@@ -264,21 +288,17 @@ Recall 和 dirty writeback 使用当前 owner、目录 epoch 和事务身份共�
 - pending、held 和 deferred 状态最终收敛；
 - 所有参与模块正常结束。
 
-### 5.2 分组结果
+### 5.2 按故障类型的结果
 
-| 资格组 | 数量 | 核心覆盖 | 结果 |
+| 故障类型 | 故障动作数 | 核心覆盖 | 结果 |
 |---|---:|---|---:|
-| G1 单消息传输故障 | 20 | 单条消息的丢失、延迟、重复、乱序 | 20/20 通过 |
-| G2 连续丢失故障 | 8 | Clear、UpgradeReq、InvalidateAck、RecallResp 连续丢失 | 8/8 通过 |
-| G3 成对依赖故障 | 4 | 请求与响应的成对故障 | 4/4 通过 |
-| G4 并发与聚合故障 | 8 | 32 PA、burst、partial Ack、multi-source、Near-outstanding | 8/8 通过 |
-| G5 多拓扑故障 | 12 | 3N1S、3N2S、8N2S、16N1S | 12/12 通过 |
-| 合计 | 52 | G1–G5 | 52/52 通过 |
+| 消息丢失（loss） | 37 | 单次、连续、成对、组合与拓扑故障中的丢失动作 | 37/37 通过 |
+| 消息延迟（delay） | 13 | 延迟投递、partial Ack 与成对 Clear 故障 | 13/13 通过 |
+| 消息重复（duplicate） | 6 | Clear、Invalidate、Recall 的重复送达 | 6/6 通过 |
+| 消息乱序（reorder） | 6 | Clear、Invalidate、Recall 的顺序变化 | 6/6 通过 |
+| 去重用例总计 | 52 | 按故障动作可重复计入；各类数量不相加 | 52/52 通过 |
 
-五组共 52 项仿真测试，最终结果为 52/52 通过。用例编号采用“组-动作-对象”格式（动作取
-LOSS、DELAY、DUP、REORDER），例如 `G1-LOSS-Clear`、`G2-LOSS-UpgradeReq`、
-`G3-PAIR-Recall`、`G4-AGG-PartialAck`、`G5-TOPO-16N1S`，使每条用例的故障域、故障动作与
-作用对象都可从编号直接读出。故障注入的分类维度如下：
+共 52 项仿真测试，最终结果为 52/52 通过。故障动作按类别计数，同一测试可重复计入。故障注入的分类维度如下：
 
 | 维度 | 取值 |
 |---|---|
@@ -289,7 +309,7 @@ LOSS、DELAY、DUP、REORDER），例如 `G1-LOSS-Clear`、`G2-LOSS-UpgradeReq`�
 | 拓扑 | 3N1S、3N2S、8N2S、16N1S |
 | 观察性质 | Safety、Liveness、数据与权限收敛、幂等 |
 
-### 5.3 消息覆盖
+### 5.3 消息对象覆盖
 
 | 协议路径 | 覆盖消息 |
 |---|---|
@@ -298,42 +318,32 @@ LOSS、DELAY、DUP、REORDER），例如 `G1-LOSS-Clear`、`G2-LOSS-UpgradeReq`�
 | Invalidate | InvalidateReq、InvalidateAck |
 | Recall | RecallReq、RecallResp |
 
-### 5.4 故障动作覆盖
+### 5.4 故障结构覆盖
 
-| 故障动作 | 覆盖 case 数 | 验证职责 |
-|---|---:|---|
-| 丢失 | 37 | 重试、stable tuple 和最终收敛 |
-| 延迟 | 13 | deferred delivery 与过期消息处理 |
-| 重复 | 6 | Ack、Clear 和事务提交幂等 |
-| 乱序 | 6 | 接收顺序变化下的 epoch/reqId 安全 |
+| 故障结构 | 代表用例编号 | 验证职责 |
+|---|---|---|
+| 单次 | `LOSS-SINGLE-Clear`、`DUP-SINGLE-ClearAck` | 单消息恢复与幂等 |
+| 连续 | `LOSS-SEQ-UpgradeReq`、`LOSS-SEQ-InvalidateAck` | 首 2/3 次丢失后的重试收敛 |
+| 成对 | `LOSS-PAIR-RecallResp`、`LOSS-PAIR-InvalidateAck` | 请求—响应依赖故障 |
+| 组合 | `MIX-Clear` | 多动作组合 |
 
 故障动作按类别计数，同一测试可计入多个类别；仿真测试总数为 52。
 
-### 5.5 连续丢失与组合故障
+### 5.5 并发与拓扑覆盖
 
-G2 验证首 2 次和首 3 次消息丢失后的恢复，覆盖 Clear、UpgradeReq、InvalidateAck 和
-RecallResp。G3 验证以下有依赖关系的成对故障：
-
-- UpgradeResp 丢失 + UpgradeAckNotify 丢失；
-- InvalidateReq 丢失 + InvalidateAck 丢失；
-- RecallReq 丢失 + RecallResp 丢失；
-- Clear 丢失 + ClearAck 延迟。
-
-四类组合均完成数据和权限收敛。
-
-### 5.6 并发与拓扑覆盖
-
-G4 覆盖 32 PA、partial Ack、多源 Ack 和 Near-outstanding（请求数接近控制器并发 outstanding 上限）的代表流量。G5 在以下
-拓扑完成请求和 Ack 故障验证：
-
-| 拓扑 | 代表性覆盖 | 结果 |
-|---|---|---:|
-| 3N1S | 基础跨节点失效与确认 | 3/3 通过 |
-| 3N2S | 多 Socket 路由与事务身份 | 3/3 通过 |
-| 8N2S | 多 sharer 与 partial Ack | 3/3 通过 |
-| 16N1S | node15、16 节点共享转写者 | 3/3 通过 |
+并发规模覆盖单 PA、多 PA（32）、burst、partial Ack、multi-source 和 Near-outstanding（含义见术语与缩略语）。拓扑覆盖 3N1S、3N2S、8N2S、16N1S；在每种拓扑各执行 3 组请求/Ack 故障实验，共 12 组，全部通过，覆盖 3～16 节点与 1～2 Socket。
 
 ---
+
+### 5.6 覆盖完备性
+
+**a) 故障分类闭合**：以丢失、延迟、重复、乱序四类故障为主轴，覆盖维度的取值有限且闭合：作用对象（Clear、ClearAck、UpgradeReq/Resp/AckNotify、InvalidateReq/Ack、RecallReq/Resp）、故障结构（单次、连续首 2/3 次、成对请求-响应、组合）、并发规模（单 PA、多 PA、burst、partial Ack、multi-source、Near-outstanding）和拓扑（3N1S、3N2S、8N2S、16N1S）。52 项覆盖各维度代表取值与并发边界。
+
+**b) 形式化覆盖**：目录核心在 TLC 中达到 **15/15 协议动作全覆盖**；各层模型在声明配置域内穷举可达状态、零反例（状态数见 §8.1）。
+
+**c) 对照矩阵为全笛卡尔**：指标 3 的 UBCC 与 HA-VI 配对覆盖 **5 拓扑 × 3 档 L3 压力 × 8 个场景 = 120 对（240 次运行）**的完整矩阵。
+
+由 a)~c)，协议设计级与实现级两条证据链均在其声明域内闭合。
 
 ## 6. HA 理论与仿真参考比较
 
@@ -381,9 +391,11 @@ HA-VI 的节点级目录精确记录了该行副本的持有节点，因此失�
 
 另外，HA-VI 方案使用整个片上空间存储位图形式的元数据，其地址空间严重受限，且随着节点数增长进一步缩小（128 MB @ 2 Nodes，64 MB @ 4 Nodes）；而 UBCC 方案存储地址 Tag，从而允许缓存行稀疏地分布在较大的地址空间中。
 
+上述机制与交付件 3 第 5.4 节“优势来源的理论分析”采用同一口径：单操作路径的 K/D 在两侧基本对齐，实际差异来自 ① HA-VI 缺少 dirty bit（读或迁移需额外联系 holder 或 probe）、② HA-VI 每次写都重新取得唯一权限（UBCC 持 E/M 后可本地重复写）、③ 复合场景下 UBCC 按批复用目录与权限关系的批量摊薄。
+
 ### 6.4 HA-VI 参考结果
 
-120 对结果在全部 15 个拓扑／压力坐标中，核心组三个 TC 的均值与代表组五个 TC 的均值均满足 UBCC 低于 HA-VI；核心组降幅约 21%–27%、代表组约 9%–25%。具体结果详见交付件 3 第 5 章。
+120 对结果覆盖五拓扑、三压力、八场景，全矩阵等权汇总满足 UBCC 平均时延低于 HA-VI。具体结果详见交付件 3 第 5 章。
 
 ---
 
@@ -402,7 +414,7 @@ HA-VI 的节点级目录精确记录了该行副本的持有节点，因此失�
 
 ### 7.2 16 节点协议能力验证
 
-16N1S 多拓扑测试验证覆盖 16 个协议节点、跨节点共享者集合和正式性能工作负载。G5 进一步覆盖
+16N1S 多拓扑测试验证覆盖 16 个协议节点、跨节点共享者集合和正式性能工作负载。多拓扑故障实验进一步覆盖
 该配置下的请求丢失、Ack 丢失和 Ack 延迟。结果确认了 16 节点规模下的协议端点与事务收敛能力。
 
 ---
@@ -425,7 +437,7 @@ UBCC 的 TLA+ 分层模型在明确配置下完成全状态检查、零反例：
 | EP-RNF snoop 仲裁 | focused 模型 | 328 | 安全性矩阵 |
 | committed waiter 精确退役 | focused 模型 | 274,593 | 安全性 |
 
-目录核心模型达到 **15/15 协议动作全覆盖**（TLC 原生 action-coverage 指标）：`GrantShared`、`GrantExclusive`、`RecallBarrier`、`RecallResponse`、`RecallToGrant`、`RecallOrphanCleanup`、`InvalidationBarrier`、`UpgradeBarrier`、`BarrierAck`、`ClearCommit`、`UpgradeCommit`、`Writeback`、`Evict`、`TickOnly`、`Stutter` 各状态迁移路径都被穷举搜索触发。
+目录核心模型达到 **15/15 协议动作全覆盖**：`GrantShared`、`GrantExclusive`、`RecallBarrier`、`RecallResponse`、`RecallToGrant`、`RecallOrphanCleanup`、`InvalidationBarrier`、`UpgradeBarrier`、`BarrierAck`、`ClearCommit`、`UpgradeCommit`、`Writeback`、`Evict`、`TickOnly`、`Stutter` 各状态迁移路径都被穷举搜索触发。
 
 ### 8.2 状态空间数量级对照
 
@@ -479,7 +491,7 @@ UBCC 的形式化验证状态空间（约 2100 万；EP 模型 5200 万–7400 �
 ## 10. 总结
 
 UBCC 已建立从形式化模型到端到端执行的分层验证体系。目录提交、同址事务、消息幂等、
-失效收敛和 snoop 仲裁均获得明确验证；G1–G5 故障资格矩阵 52/52 通过，多拓扑和 O3
+失效收敛和 snoop 仲裁均获得明确验证；LOSS/DELAY/DUP/REORDER 故障资格矩阵 52/52 通过，多拓扑和 O3
 验证进一步确认了实现的工程适用性。
 
 ---
@@ -513,37 +525,14 @@ UBCC 已建立从形式化模型到端到端执行的分层验证体系。目录
 
 ## 附录 C 故障资格矩阵索引
 
-| 资格组 | 工作负载类型 | 主要消息 | 主要拓扑 |
+| 故障类型 | 作用对象 | 故障结构 | 拓扑 |
 |---|---|---|---|
-| G1 | 单消息传输 | Clear、Upgrade、Invalidate、Recall | 3N1S |
-| G2 | 连续丢失 | Clear、UpgradeReq、InvalidateAck、RecallResp | 3N1S |
-| G3 | 成对依赖 | 请求 + 响应 | 3N1S |
-| G4 | 并发与聚合 | Clear、InvalidateAck、RecallResp | 3N1S |
-| G5 | 多拓扑 | InvalidateReq、InvalidateAck | 3N1S、3N2S、8N2S、16N1S |
+| LOSS | Clear、UpgradeReq/Resp/AckNotify、InvalidateReq/Ack、RecallReq/Resp | 单次、连续、成对、组合 | 3N1S、3N2S、8N2S、16N1S |
+| DELAY | Clear/ClearAck、InvalidateAck、RecallResp | 单次、成对、组合 | 3N1S、3N2S、8N2S、16N1S |
+| DUP | Clear、InvalidateAck、RecallResp | 单次、组合 | 3N1S |
+| REORDER | Clear、InvalidateAck、RecallResp | 单次、组合 | 3N1S |
 
----
-
-## 附录 D 术语表
-
-| 术语 | 说明 |
-|---|---|
-| UBCC 方案 | 采用独立 Outer 一致性层和分层目录的跨节点一致性体系结构 |
-| UBCC 控制器 | 维护全局目录并执行同址事务仲裁的控制器组件 |
-| Home UBCC 控制器 | 由地址映射选定、负责目标地址目录和提交的控制器实例 |
-| EP-RNF | 代表 Outer 域参与节点内 snoop 的端点 |
-| ResidentDir | SRAM 驻留目录 |
-| H64 Backstore | 位于 metadata DRAM、保存冷目录元数据的 64 B bucket 哈希表 |
-| TLA+ | 用于描述并检查协议状态与动作的形式化语言 |
-| O3 | Out-of-Order，乱序执行并按架构顺序提交的处理器模型；用于验证乱序条件下的同步与一致性语义 |
-| Safety | 所有可达状态均满足的不变量 |
-| epoch | 区分同址新旧事务的单调序号 |
-| reqId | 标识具体请求的事务编号 |
-| stable tuple | 重试期间保持不变的事务身份 |
-| tombstone | 已完成事务的幂等确认记录 |
-| partial Ack | 目标集合中部分节点已经完成确认 |
-| G1–G5 | 从单消息传输故障到多拓扑故障的五级测试分组 |
-| ubsim | 组织仿真模块装载、运行与集成的框架 |
-| Liveness | 在公平调度和消息最终可达条件下，事务能够持续推进并最终完成的性质 |
+编号示例见 §5.1；SINGLE/SEQ/PAIR/MIX 分别表示单次、连续、成对与组合故障结构，实际动作仍归入四类故障主轴。ClearReq/ClearResp 在交付语义中对应 Clear/ClearAck。
 
 ---
 

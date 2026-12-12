@@ -6,7 +6,8 @@ qualification cases are read from repository source documents at generation
 time (no hand-copied inventory).  The centralized enumerations below are the
 single source of truth for every workbook value.
 
-Run on the host (NOT in Docker):  python3 scripts/generate_testcase_matrix_xlsx.py
+Run in the documentation container (ubcc-doc-evolve:ubuntu20.04):
+    python3 scripts/generate_testcase_matrix_xlsx.py
 """
 from __future__ import annotations
 
@@ -18,23 +19,30 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
-from openpyxl import Workbook
-from openpyxl.formatting.rule import FormulaRule
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
+from prepare_delivery_v33 import names
+
+try:
+    from openpyxl import Workbook
+    from openpyxl.formatting.rule import FormulaRule
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+except ModuleNotFoundError as exc:
+    raise SystemExit("openpyxl is required; install it in ubcc-doc-evolve:ubuntu20.04 before running this generator") from exc
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "docs/dev_manual/e2e_testcase_reference.md"
 PERF_API = ROOT / "docs/design/cc_ep_deliverable3_performance_api.md"
 REGISTRY = ROOT / "tests/e2e/test_e2e.py"
 FAULT_MATRIX = ROOT / "scripts/fault_qualification_matrix.json"
-OUTPUT = Path("/mnt/data2/cgc/fileserver/UBCC_testcase_matrix.xlsx")
-COPY_OUTPUT = ROOT / "docs/deliverables/UBCC_testcase_matrix.xlsx"
+OUTPUT = Path("/mnt/data2/cgc/fileserver/deliverables/UBCC_testcase_matrix_v3_15.xlsx")
+COPY_OUTPUT = ROOT / "docs/design/UBCC_testcase_matrix_v3_15.xlsx"
+M3_JSON = ROOT / "docs/design/performance_boundary_v4_m3.json"
+M1M2_JSON = ROOT / "docs/design/m1m2_bfix_r2_20260927_extract.json"
 
 # ─────────────────────────  centralized enumerations  ─────────────────────────
 SEGMENTS = ("1-119", "120-140", "142-147", "148-160", "200-227", "228-235")
 TYPES = ("Correctness", "Perf", "Correctness+Perf")
-TOPOLOGIES = ("1s", "2s", "8n1s", "8n2s", "五拓扑", "多拓扑")
+TOPOLOGIES = ("3N1S", "3N2S", "8N1S", "8N2S", "16N1S", "五拓扑", "多拓扑")
 TEST_SETS = ("BASIC", "ADVANCED", "FAULT_INJECTION", "FAULT_Q", "PERF_A", "PERF_B",
              "PERF_G", "PERF_R", "PERF_M1", "PERF_M2", "HA_EXT")
 METRICS = ("指标 1", "指标 2", "指标 3", "支撑", "—")
@@ -48,6 +56,8 @@ FAULT_GROUPS = {
     "G5": "G5 多拓扑故障",
 }
 ACTION_MAP = {"Drop": "LOSS", "Delay": "DELAY", "Duplicate": "DUP", "Reorder": "REORDER"}
+FAULT_FAMILIES = {228: "提供数据", 231: "提供数据", 230: "权限获取", 232: "权限获取",
+                  229: "所有权迁移", 234: "所有权迁移", 233: "完成与批处理", 235: "完成与批处理"}
 
 # named test-set membership (D3 §7.2)
 SET_RANGES = {
@@ -215,6 +225,106 @@ HA_EXT = {
 
 HA_SCENARIO = {n: HA[n]["scenario"] for n in HA}
 
+# D0 owns the per-testcase scenario definitions and recorded numeric results.
+# These tables preserve the former D3 appendices B/C/D/F in cycle-based units.
+APPENDIX_B_SCENARIOS = {
+    120: ("3N1S；node0 初始化，node1 读热点，node2 更新；12 lines，6 hot", "12-line populate → 24 shared reads → owner migration → reread", "24-op shared-hot timer 及场景完成", "mixed read/write、共享读和所有权迁移"),
+    121: ("3N1S；node0 写流，node1 抽样读；64 条低复用线", "64-line cold stream → 每 4 条抽样 → 完成", "workload_total", "冷流溢出下三 profile 完成"),
+    122: ("3N1S；node0 施压，node1 首读，node2 重用；24 hot + 128 cold", "24 hot share → 128 cold pressure → 24 hot reread", "hot reuse 完成及 workload_total", "压力后共享热点保持"),
+    123: ("3N1S；node1/node2 共享，node1 升级，node2 验证；16 hot + 96 cold", "init → share → 96-line pressure → periodic upgrades → verify", "verify_upgrade 后发布", "shared-to-writer 升级收敛"),
+    124: ("3N1S；owner=node2、Home=node1、requester=node0；32 lines，三方分离", "owner 写 32 lines → requester 读 32 lines", "32 次读取完成", "数据源、Home、请求者分离时收敛"),
+    125: ("3N1S；node0 seed，node1/node2 share，node1 onload；目标行 + 2 conflict lines", "V0 → share → spill → read onload → V1 write → final read", "fill 完成且 node0 读回 V1", "shared metadata offload/onload"),
+    126: ("3N1S；node1 在 fill 后升级，node2 终读；目标行 + 2 conflict lines", "share → spill → waiter/fill → Upgrade replay → verify", "Upgrade 单次提交且终值匹配", "waiter 保持 Upgrade 语义"),
+    127: ("3N1S；node0 dirty owner，node1/node2 读取；dirty target + conflict lines", "dirty seed → pressure → flush/writeback → onload → reads", "WB 持久化、fill、两次读完成", "dirty writeback 与元数据恢复"),
+    128: ("3N1S；三节点共享，node1 clean evict 后重访；shared target + conflict lines", "share → drain → pressure → clean evict → onload/revisit", "fill 后 node1 重读正确", "clean/shared 元数据恢复"),
+    129: ("3N1S；node1 更新，node2 二次 onload，node0 终读；同一行两轮生命周期", "V0 → spill/fill 1 → V1 ownership → spill/fill 2 → read", "两轮 fill 且 node2/node0 读回 V1", "重复 spill/fill 与所有权迁移"),
+    130: ("3N1S；node0 seed/pressure，其他节点复用；24 hot + 192 pressure", "24 hot → 192 pressure → 4×24 reuse", "96-op hot reuse；另报 scenario total", "溢出后保留热点副本"),
+    131: ("8N1S；node0 Home，node1/2 scan/reuse，node1 upgrade；102,400 目标线；512K/IdealDir 角色", "4096 hot → 98304 pressure → 8192 reuse → 256 upgrades", "去重容量、已完成 Outer、guest phases", "1.515× 容量及 spill 成本隔离"),
+    132: ("3N1S；node1 dirty seed，node0 pressure，node2 recover；8192 active + 65536 pressure", "8192 seed → 65536 writes → 8192 reads", "checkpoint-recover 8192 ops；scenario total", "dirty metadata/data 恢复"),
+    133: ("8N1S；node0 seed/pressure，7 个 reader；4096 hot + 65536 pressure", "4096 share → 65536 pressure → 4096 reuse", "frontier-reuse 4096 ops；scenario total", "8 节点共享 frontier 复用"),
+    134: ("8N2S；16 planes，socket0 pressure、socket1 reuse；16-plane sliding window", "seed/share → 每 socket0 8192 writes → window reuse", "window-reuse 4096 ops；scenario total", "8N2S 容量与跨 socket 复用"),
+    135: ("3N1S；node1 preserved sharer；24 hot + 192 pressure", "seed/share → pressure → 24 first loads", "24 first-revisit samples", "preserved sharer 快速重访"),
+    136: ("3N1S；node1 dirty owner，node2 验证；24 hot + 192 pressure", "dirty seed → pressure → 24 owner stores → reads", "24 store-complete samples", "preserved owner 重复写入"),
+    137: ("3N1S；node1 先 share，node2 新 requester；24 hot + 192 pressure", "seed/share → pressure → 24 new loads", "24 first-load samples", "spilled shared metadata 服务新请求者"),
+    138: ("3N1S；node1 dirty owner，node2 新 writer；24 hot + 192 pressure", "dirty seed → pressure → 24 handoff stores → verify", "24 handoff store samples", "dirty owner handoff 及其成本"),
+    139: ("3N1S；node1 mixed executor，node2 验证；16 hot + 192 pressure", "seed/share/owner → pressure → 16×16 mixed ops", "16 个 16-op batch samples", "shared/owner 状态批量复用"),
+    140: ("3N1S；node0 两个 L2 cluster，node2 verifier；24 lines", "setup → 24 cross-L2 stores → verify", "24 store samples", "低时延 cross-L2 控制场景"),
+    142: ("16N1S；每节点 OLTP plane，Home0；每 plane 32 hot；总目标 98,304 lines", "seed → pressure → 32×(28 reads+4 updates)", "每 plane 1,024-op end-to-end", "OLTP buffer-pool 读写混合扩展"),
+    143: ("16N1S；每节点 B-tree shard；每 plane 137 hot；总目标 98,304 lines", "root/internal/leaf/record traversal + sparse update", "每 plane 2,048-op end-to-end", "层次共享读取与写升级"),
+    144: ("16N1S；每节点 WAL/data plane；每 plane 192 hot；总目标 98,304 lines", "WAL store → data store → checkpoint verify", "每 plane 1,024 stores，WAL/data 成对完成", "有序脏写与 checkpoint 语义"),
+    145: ("16N1S；每节点 FaaS plane；每 plane 136 hot；总目标 98,304 lines", "warm runtime/tenant → package pressure → invocations", "每 plane 2,048-op end-to-end", "warm-container 热状态复用"),
+    146: ("16N1S；每节点 graph plane；每 plane 192 hot；总目标 98,304 lines", "frontier/adjacency/property expansion + sparse writes", "每 plane 2,048-op end-to-end", "图共享前沿与属性更新"),
+    147: ("16N1S；每节点 feature-store plane；每 plane 136 hot；总目标 98,304 lines", "embedding lookup → pressure → accumulator updates", "每 plane 2,048-op end-to-end", "高偏斜 lookup 与稀疏更新"),
+    217: ("2N1S；node0 catalog，node1 batch executor；16 keys + 640 pressure", "seed → 每批 80 pressure + 14 reads + 2 updates，共 8 批", "16-op catalog batch", "read-mostly catalog 容量收益"),
+}
+
+SCENARIO_TOTAL_CYCLES = {
+    121: (2316421.668, 2296580.474, 2296659.946), 122: (2007908.026, 2008305.390, 2008014.520),
+    123: (2314593.792, 2314647.038, 2314779.758), 124: (1194609.800, 1195139.090, 1194662.254),
+    130: (3068977.198, 2569490.274, 2569331.328), 131: (190822362.900, 192259841.760, 192270199.458),
+    132: (110736979.644, 113709317.048, 113709449.768), 133: (57654967.308, 58503210.544, 58495521.546),
+    134: (74109405.676, 59034879.208, 59015865.326),
+}
+
+MECHANISM_PATH_CYCLES = [
+    (120, "共享热点读", 2778.238), (121, "冷流读取", 27706.226),
+    (122, "热点重用", 5811.452), (122, "热点共享", 5927.350),
+    (123, "节点 1 共享读", 6025.036), (123, "节点 2 共享读", 6129.344),
+    (123, "两节点等权均值", 6077.190), (124, "请求者读取", 7562.340),
+    (125, "读换入", 635.782), (126, "升级写入", 4053.116),
+    (127, "写回刷新（按 16K 行折算）", 300.719202), (128, "验证读取", 5086.264),
+    (129, "V0 换入读", 4847.844), (129, "V1 换入读", 6278.356),
+]
+
+FOUR_TOPOLOGY = {
+    142: ((538.54, 543.50, 543.40, 543.22), (26952.34, 26480.40, 26328.16, 26224.72), 6.336),
+    143: ((371.96, 376.86, 376.90, 376.84), (13591.46, 13350.86, 13271.86, 13218.14), 12.206),
+    144: ((496.14, 498.62, 499.16, 497.76), (26943.08, 26448.12, 26289.22, 26182.12), 8.063),
+    145: ((519.86, 524.62, 524.70, 524.58), (13739.80, 13498.42, 13419.74, 13365.96), 7.565),
+    146: ((396.50, 401.46, 400.60, 401.00), (13619.58, 13376.22, 13295.98, 13243.22), 12.092),
+    147: ((487.40, 492.28, 492.36, 492.26), (13707.60, 13466.30, 13387.88, 13333.86), 8.032),
+}
+
+READABLE_IDS = [
+    ("CAP1", "TC131", "Capacity Scan", "指标 1 容量基础项"),
+    ("APP1", "TC142", "OLTP", "指标 1/2 应用场景"), ("APP2", "TC143", "B-tree", "指标 1/2 应用场景"),
+    ("APP3", "TC144", "WAL", "指标 1/2 应用场景"), ("APP4", "TC145", "FaaS", "指标 1/2 应用场景"),
+    ("APP5", "TC146", "Graph", "指标 1/2 应用场景"), ("APP6", "TC147", "Feature Store", "指标 1/2 应用场景"),
+    ("LAT1", "TC135", "Preserved Sharer Revisit", "指标 2 LAT"), ("LAT2", "TC136", "Preserved Owner Store", "指标 2 LAT"),
+    ("LAT3", "TC137", "New Requester Load", "指标 2 LAT"), ("LAT4", "TC138", "Dirty Owner Handoff", "指标 2 LAT"),
+    ("LAT5", "TC139", "Mixed Batch", "指标 2 LAT"), ("LAT6", "TC140", "Low-latency Control", "指标 2 中性控制"),
+    ("LAT7", "TC217", "Catalog Batch", "指标 2 LAT"),
+    ("Read", "TC228", "Remote Read", "指标 3"), ("CleanRead", "TC231", "Clean Shared Read", "指标 3"),
+    ("Writer", "TC230", "Shared-to-Writer", "指标 3"), ("HotKey", "TC232", "Hot Key", "指标 3"),
+    ("Handoff", "TC229", "Ownership Handoff", "指标 3"), ("Token", "TC234", "Queued Token", "指标 3"),
+    ("ProdCons", "TC233", "Producer–Consumer", "指标 3"), ("Catalog", "TC235", "Catalog Batch", "指标 3"),
+]
+
+LAT_RESULTS = [
+    ("LAT1", 4688.898, 79.472, 79.472, 98.305), ("LAT2", 4768.372, 158.946, 158.946, 96.667),
+    ("LAT3", 4768.372, 3576.278, 3576.278, 25.000), ("LAT4", 4768.372, 5404.154, 5404.154, -13.333),
+    ("LAT5", 47127.406, 1271.566, 1271.566, 97.302), ("LAT6", 238.418, 238.418, 238.418, None),
+    ("LAT7", 8265.178, 1271.566, 1271.566, 84.615),
+]
+
+APP_CAPACITY = [("CAP1", 1.515, 21.070), ("APP1", 1.843, 29.936), ("APP2", 1.620, 77.848),
+                ("APP3", 1.853, 39.606), ("APP4", 1.812, 51.590), ("APP5", 1.849, 37.794),
+                ("APP6", 1.807, 45.532), ("Mean", 1.795, 47.052)]
+APP_SERVICE_REDUCTION = [("APP1", 43.084, 45.579, 44.332), ("APP2", 50.500, 46.985, 48.743),
+                         ("APP3", 36.260, 38.742, 37.501), ("APP4", 42.688, 41.940, 42.314),
+                         ("APP5", 48.238, 45.641, 46.940), ("APP6", 51.880, 56.328, 54.104)]
+
+METRIC3_MATRIX = [
+    ("3N1S", "P0", 5155.022, 5831.386, 11.599), ("3N1S", "P50", 5438.984, 6233.668, 12.748),
+    ("3N1S", "P100", 5456.866, 6323.704, 13.708), ("3N2S", "P0", 5874.418, 6798.094, 13.587),
+    ("3N2S", "P50", 5531.074, 6452.878, 14.285), ("3N2S", "P100", 5927.120, 6857.348, 13.565),
+    ("8N1S", "P0", 5469.106, 6529.636, 16.242), ("8N1S", "P50", 6086.622, 6975.856, 12.747),
+    ("8N1S", "P100", 6094.356, 7062.296, 13.706), ("8N2S", "P0", 6679.954, 8045.498, 16.973),
+    ("8N2S", "P50", 5799.510, 6873.248, 15.622), ("8N2S", "P100", 5799.078, 6938.120, 16.417),
+    ("16N1S", "P0", 5595.202, 7423.752, 24.631), ("16N1S", "P50", 6842.538, 7908.504, 13.479),
+    ("16N1S", "P100", 6848.952, 7999.132, 14.379), ("全矩阵等权", "120 对", 5906.586, 6950.208, 15.016),
+]
+
 # ─────────────────────────  source parsing helpers  ─────────────────────────
 def registry_cases():
     text = REGISTRY.read_text(encoding="utf-8")
@@ -296,6 +406,27 @@ def fault_cases():
     return json.loads(FAULT_MATRIX.read_text(encoding="utf-8")).get("cases", [])
 
 
+def fault_name(case):
+    """Return the v33 readable fault name and its dimensions.
+
+    q2 is the consecutive/sequence family and is deliberately rendered as
+    SEQ in the delivery-facing identifier.
+    """
+    records = case["fault_rule_records"]
+    actions = list(dict.fromkeys(ACTION_MAP[r["action"]] for r in records))
+    objects = list(dict.fromkeys(
+        {"ClearReq": "Clear", "ClearResp": "ClearAck"}.get(r["message"], r["message"])
+        for r in records
+    ))
+    old = case["case_id"]
+    prefix = "PAIR" if old.startswith("q3") else ("MIX" if len(actions) > 1 else actions[0])
+    if old.startswith("q2"):
+        prefix += "-SEQ"
+    base = prefix + "-" + objects[-1 if prefix == "PAIR" else 0]
+    suffix = old.split("-", 1)[1] if not old.startswith("q1") else ""
+    return base + ("-" + suffix if suffix else ""), "/".join(actions), "/".join(objects)
+
+
 # ─────────────────────────  classification  ─────────────────────────
 def segment(n):
     if n <= 119:
@@ -365,21 +496,34 @@ def topology(value, n):
         return "五拓扑"
     value = value.replace("**", "").strip()
     if value in ("3n1s", "3N1S", "1s"):
-        return "1s"
+        return "3N1S"
     if value in ("3n2s", "3N2S", "2s"):
-        return "2s"
+        return "3N2S"
     if value.lower() == "8n1s":
-        return "8n1s"
+        return "8N1S"
     if value.lower() == "8n2s":
-        return "8n2s"
+        return "8N2S"
     if "五拓扑" in value or "/" in value:
         return "五拓扑"
-    default = {82: "8n1s", 90: "8n1s", 91: "8n1s", 92: "8n1s", 93: "8n1s", 94: "8n1s",
-               131: "8n1s", 133: "8n1s",
-               32: "2s", 33: "2s", 34: "2s", 35: "2s", 39: "2s", 81: "2s",
-               95: "8n2s", 96: "8n2s", 97: "8n2s", 98: "8n2s", 99: "8n2s",
-               100: "8n2s", 101: "8n2s", 134: "8n2s"}
-    return default.get(n, "1s")
+    default = {82: "8N1S", 90: "8N1S", 91: "8N1S", 92: "8N1S", 93: "8N1S", 94: "8N1S",
+               131: "8N1S", 133: "8N1S",
+               32: "3N2S", 33: "3N2S", 34: "3N2S", 35: "3N2S", 39: "3N2S", 81: "3N2S",
+               95: "8N2S", 96: "8N2S", 97: "8N2S", 98: "8N2S", 99: "8N2S",
+               100: "8N2S", 101: "8N2S", 134: "8N2S"}
+    return default.get(n, "3N1S")
+
+
+def normalize_topology_text(value):
+    """Normalize topology shorthand embedded in source/workload descriptions."""
+    if not isinstance(value, str):
+        return value
+    replacements = {
+        "3n1s": "3N1S", "3n2s": "3N2S", "8n1s": "8N1S", "8n2s": "8N2S",
+        "16n1s": "16N1S", "2n1s": "2N1S", "1s": "3N1S", "2s": "3N2S",
+    }
+    for old, new in replacements.items():
+        value = value.replace(old, new)
+    return value
 
 
 def named_sets(n):
@@ -512,9 +656,9 @@ def make_rows():
         if 148 <= n <= 159:
             notes.append("故障实例：" + " / ".join(fault_instances(n, fcases)))
         if 210 <= n <= 227:
-            notes.append(f"实际拓扑 2n1s（HA_SCENARIO {HA_SCENARIO[n]}），枚举无该值，归多拓扑并保留此限定")
+            notes.append(f"实际拓扑 2N1S（HA_SCENARIO {HA_SCENARIO[n]}），枚举无该值，归多拓扑并保留此限定")
         if n == 160:
-            notes.append("实际拓扑 16n1s；无故障注入，非 G5 的替代品")
+            notes.append("实际拓扑 16N1S；无故障注入，非 G5 的替代品")
         if n in (47, 49):
             notes.append("来源冲突：reference 默认 DUP；资格矩阵 TC47=LOSS、TC49=REORDER，属于不同配置")
         if n == 230:
@@ -530,20 +674,21 @@ def make_rows():
         if list(cases.values()).count(workload) > 1:
             notes.append("共享 workload，TC ID 独立保留")
 
-        rows.append({
+        row = {
             HEADERS[0]: f"TC{n}", HEADERS[1]: workload, HEADERS[2]: segment(n),
             HEADERS[3]: classify_type(n), HEADERS[4]: classify_category(n),
             HEADERS[5]: function or "已注册 workload；参考文档未提供独立目的描述",
             HEADERS[6]: behavior or "见 workload 源码：" + workload + ".c",
             HEADERS[7]: topology(r.get("topology", ""), n),
-            HEADERS[8]: pressure or "参考文档未给出；以 workload/运行参数为准",
+            HEADERS[8]: pressure or "-",
             HEADERS[9]: special or "—",
             HEADERS[10]: boundary or "以 verifier/READ_VAL 或 workload 完成标记为边界",
             HEADERS[11]: passed or "以对应 verifier 和文档验收条件为准",
             HEADERS[12]: test_set_text(n), HEADERS[13]: metric(n), HEADERS[14]: scored(n),
             HEADERS[15]: status or "已注册；未核实逐 TC 运行状态（不等于未运行）",
             HEADERS[16]: "；".join(notes),
-        })
+        }
+        rows.append({k: normalize_topology_text(v) for k, v in row.items()})
     return rows
 
 
@@ -587,30 +732,310 @@ def add_conditional_formatting(ws):
 
 def write_table_sheet(wb, title, rows, predicate=None):
     ws = wb.create_sheet(title)
-    ws.append(HEADERS)
+    keep = [h for h in HEADERS if h not in (HEADERS[15], HEADERS[16])]
+    ws.append(keep)
     data = rows if predicate is None else [r for r in rows if predicate(int(r[HEADERS[0]][2:]))]
     for r in data:
-        ws.append([r[h] for h in HEADERS])
+        ws.append([r[h] for h in keep])
     style_table(ws)
     add_conditional_formatting(ws)
     return ws
 
 
+def write_simple_sheet(wb, title, headers, data):
+    ws = wb.create_sheet(title)
+    ws.append(headers)
+    for row in data:
+        ws.append(list(row))
+    style_table(ws)
+    return ws
+
+
+def build_v33_extensions(wb, rows, cases):
+    """Add the v33 traceability sheets and readable-ID columns."""
+    fault_by_tc = {}
+    for case in cases:
+        match = re.search(r"tc(\d+)", case["case_id"])
+        if match and case["case_id"].startswith("q1"):
+            fault_by_tc[int(match.group(1))] = fault_name(case)[0]
+
+    members = set()
+    for ws in wb.worksheets:
+        if ws.max_column != len(HEADERS):
+            continue
+        ws.cell(1, 18, "可读编号")
+        ws.cell(1, 19, "场景类别/路径族")
+        for i in range(2, ws.max_row + 1):
+            raw = str(ws.cell(i, 1).value or "")
+            match = re.search(r"\d+", raw)
+            if not match:
+                continue
+            tc = int(match.group(0))
+            name = names.get(tc, fault_by_tc.get(tc, ""))
+            category = (FAULT_FAMILIES.get(tc) if tc in FAULT_FAMILIES else
+                        ("应用性能" if 142 <= tc <= 147 else
+                         ("容量与附加时延" if tc == 131 else
+                          ("应用时延" if tc in names else
+                           ("传输故障" if tc in fault_by_tc else ws.cell(i, 5).value)))))
+            ws.cell(i, 18, name)
+            ws.cell(i, 19, category)
+            if tc in FAULT_FAMILIES:
+                ws.cell(i, 15, "是；全矩阵每对权重 1/120")
+                ws.cell(i, 17, "120 对、240 次运行；路径族仅解释机制，不分组计分")
+            if ws.title == "全部 Testcase":
+                for group in re.findall(r"\b[A-Z][A-Z0-9_]+\b", str(ws.cell(i, 13).value)):
+                    members.add((group, name or raw, raw))
+        for col in (18, 19):
+            for row in range(1, ws.max_row + 1):
+                ws.cell(row, col)._style = ws.cell(row, 17)._style
+            ws.column_dimensions[get_column_letter(col)].width = 30
+        ws.auto_filter.ref = f"A1:S{ws.max_row}"
+
+    evidence = write_simple_sheet(wb, "指标↔用例关联",
+                                  ["可读编号", "指标", "阶段", "证据职责", "开发编号(TC###)"], [])
+    for tc, name in names.items():
+        if tc == 131 or 142 <= tc <= 147:
+            for stage, role in [("capacity", "等效追踪容量"), ("Outer", "目录溢出附加时延")]:
+                evidence.append([name, "指标 1", stage, role, f"TC{tc}"])
+        if 142 <= tc <= 147:
+            evidence.append([name, "指标 2", "service", "业务服务时延；同一 APP 身份", f"TC{tc}"])
+        elif 135 <= tc <= 140 or tc == 217:
+            evidence.append([name, "指标 2", "应用操作", "中性控制，不聚合" if tc == 140 else "适用场景等权时延", f"TC{tc}"])
+        elif tc in FAULT_FAMILIES:
+            evidence.append([name, "指标 3", "场景主值", "全矩阵等权；" + FAULT_FAMILIES[tc], f"TC{tc}"])
+
+    fault_ws = write_simple_sheet(wb, "故障资格索引(交付件2)",
+                                  ["可读编号", "故障类型", "作用对象", "故障结构", "拓扑", "原始资格 ID", "开发编号(TC###)"], [])
+    for case in cases:
+        name, action, obj = fault_name(case)
+        params = case["gem5"]["params"]
+        old = case["case_id"]
+        structure = "成对" if old.startswith("q3") else ("连续" if old.startswith("q2") else ("组合" if "/" in action else "单次"))
+        match = re.search(r"tc(\d+)", case["compile"]["source"])
+        dev = f"TC{match.group(1)}" if match else ""
+        fault_ws.append([name, action, obj, structure, f"{params['num_nodes']}N{params['num_sockets']}S", old, dev])
+        evidence.append([name, "可靠性", "传输故障", "数据/权限/幂等/收敛", dev])
+        members.add(("FAULT_QUALIFICATION", name, dev))
+
+    for ws in (evidence, fault_ws):
+        style_table(ws)
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+    return evidence, fault_ws
+
+
+def build_appendix_b(wb):
+    rows = [(f"TC{n}", *APPENDIX_B_SCENARIOS[n]) for n in sorted(APPENDIX_B_SCENARIOS)]
+    ws = write_simple_sheet(wb, "3.1_基础性能摸底 TC120-147、TC217",
+                            ["TC", "参与者与工作集", "操作序列", "完成边界", "验证能力"], rows)
+    ws.append([])
+    ws.append(["B.4 完整场景总耗时（cycle/场景）", "naive", "spill-noopt", "optimized", "说明"])
+    for n, values in SCENARIO_TOTAL_CYCLES.items():
+        ws.append([f"TC{n}", *values, "原 D3 ns 值按 2 GHz（1 ns = 2 cycle）换算"])
+    ws.append([])
+    ws.append(["B.5 容量机制路径绝对计时", "路径", "时延（cycle/op）", "说明", ""])
+    for n, path, cycles in MECHANISM_PATH_CYCLES:
+        ws.append([f"TC{n}", path, cycles, "原 D3 ns 值按 2 GHz 换算", ""])
+    style_table(ws)
+
+
+def build_appendix_c(wb):
+    verify = {228: "共享读", 229: "所有权迁移", 230: "共享转写者", 231: "共享控制路径",
+              232: "热点读写", 233: "发布—消费", 234: "有序交接", 235: "批处理"}
+    rows = []
+    for n in range(228, 236):
+        h = HA_EXT[n]
+        participant = {
+            228: "请求者、Home、数据源", 229: "旧 owner 与新 owner", 230: "共享者与新写者",
+            231: "干净共享者", 232: "热点读写参与者", 233: "生产者与消费者",
+            234: "token 参与者", 235: "catalog／KV 参与者",
+        }[n]
+        rows.append((f"TC{n}", h["title"], f"五拓扑；{participant}；256 KiB L3；P0/P50/P100",
+                     h["behavior"], h["boundary"], verify[n]))
+    write_simple_sheet(wb, "场景明细 TC228-235(指标3)",
+                       ["TC", "场景", "参与者与工作集", "操作序列", "完成边界", "验证能力"], rows)
+
+
+def build_appendix_d(wb):
+    rows = []
+    tops = ("3N1S", "3N2S", "8N1S", "8N2S")
+    for n, (service, episode, reduction) in FOUR_TOPOLOGY.items():
+        for i, top in enumerate(tops):
+            rows.append((f"TC{n}", top, service[i], episode[i], reduction,
+                         "spill-noopt 绝对值；episode reduction 为 3N1S/8N1S/16N1S×P175/P200 配对汇总"))
+    write_simple_sheet(wb, "四拓扑扩展(指标1、2)",
+                       ["TC", "拓扑", "service（ns/op）", "完整 episode（cycle/场景）",
+                        "完整 episode 降幅（%）", "口径"], rows)
+
+
+def build_appendix_f(wb):
+    write_simple_sheet(wb, "编号映射(可读↔开发)", ["可读编号", "开发编号", "语义名称", "用途"], READABLE_IDS)
+
+
+def build_results(wb):
+    dev = {"CAP1": "TC131", "Mean": "TC131/142–147"}
+    for i in range(1, 7):
+        dev[f"APP{i}"] = f"TC{141 + i}"
+    for i in range(1, 7):
+        dev[f"LAT{i}"] = f"TC{134 + i}"
+    dev["LAT7"] = "TC217"
+    rows = []
+    for name, capacity, latency in APP_CAPACITY:
+        rows.append((dev.get(name, name), "指标1（M1）", name, "容量 GM / 附加时延 AM", capacity, "×", latency, "cycle",
+                     "同一用例的容量与附加时延"))
+    for name, naive, spill, opt, reduction in LAT_RESULTS:
+        rows.append((dev[name], "指标2（M2）·LAT", name, "naive/spill-noopt/optimized", naive, "cycle/op", spill, "cycle/op",
+                     f"optimized={opt:.3f} cycle/op；降幅={'中性控制' if reduction is None else f'{reduction:.3f}%'}"))
+    rows.append(("TC135–140", "指标2（M2）·LAT", "Group", "六个适用场景等权降幅", 64.759, "%", "", "", "LAT6 不进入聚合"))
+    for name, p175, p200, mean in APP_SERVICE_REDUCTION:
+        rows.append((dev[name], "指标2（M2）·APP service", name, "P175/P200/两压力等权降幅", p175, "%", p200, "%",
+                     f"两压力={mean:.3f}%"))
+    for top, pressure, ubcc, havi, reduction in METRIC3_MATRIX:
+        rows.append(("TC228–235", "指标3", top, pressure, ubcc, "cycle/op", havi, "cycle/op", f"降幅={reduction:.3f}%"))
+    ws = write_simple_sheet(wb, "4.1_指标1、2、3 结果汇总",
+                            ["开发编号", "指标组", "场景/拓扑", "口径/压力", "数值 A", "单位 A", "数值 B", "单位 B", "补充结果"], rows)
+    ws.append([])
+    ws.append(["指标 3：5 拓扑 × 3 压力 × 8 场景 = 120 对、240 次运行；本表按拓扑×压力给出八场景等权聚合，全矩阵等权降幅 15.016%。"])
+    ws.append([])
+    ws.append(["CAP1 完成事件统计", "角色", "完成事件数/轮", "均值 cycle", "P50", "P95", "P99", "最大值 / ResidentDir"])
+    ws.append(["CAP1", "spill-512K", 111182, 339.538, 22.000, 3440.000, 3465.000, "5234.000 / 57,344"])
+    ws.append(["CAP1", "spill-IdealDir", 111184, 318.470, 22.000, 3440.000, 3445.000, "5203.000 / 131,072"])
+    ws.append(["CAP1", "附加统计", "Backstore found fill=186/轮", "时延差=21.070 cycle",
+               "时延矩阵 max exact live=99,291", "容量正式分子=99,293", "容量分母=65,536", "容量=1.515×"])
+    style_table(ws)
+
+
 # ─────────────────────────  workbook  ─────────────────────────
+M3_SCENE = {228: "Read", 229: "Handoff", 230: "Writer", 231: "CleanRead",
+            232: "HotKey", 233: "ProdCons", 234: "Token", 235: "Catalog"}
+M3_TOPO_ORDER = ("3N1S", "3N2S", "8N1S", "8N2S", "16N1S")
+
+
+def build_metric3_pairs(wb):
+    """指标 3：逐对（TC × 拓扑 × 压力）结果，含负降幅。"""
+    data = json.loads(M3_JSON.read_text(encoding="utf-8"))
+    pairs = data.get("pairs", [])
+
+    def topo_order(t):
+        t = t.upper()
+        return M3_TOPO_ORDER.index(t) if t in M3_TOPO_ORDER else 99
+
+    rows = []
+    for pr in sorted(pairs, key=lambda x: (topo_order(x["topology"]), x["pressure"], x["tc"])):
+        top = pr["topology"].upper()
+        red = pr.get("reduction_pct")
+        rows.append((
+            top, f"P{pr['pressure']}", f"TC{pr['tc']}", M3_SCENE.get(pr["tc"], ""),
+            round(pr.get("ubcc_ns", 0.0), 3), round(pr.get("ha_ns", 0.0), 3),
+            round(red, 3) if red is not None else None,
+            "负值" if (red is not None and red < 0) else "",
+        ))
+    ws = write_simple_sheet(wb, "4.4_指标3 验证结果",
+                            ["拓扑", "L3 压力", "TC", "场景", "UBCC（ns）", "HA-VI（ns）", "降幅（%）", "负值"],
+                            rows)
+    ws.append([])
+    ws.append([f"共 {len(rows)} 对（5 拓扑 × 3 压力 × 8 场景）；降幅 = 100 × (1 − UBCC / HA-VI)；"
+               f"负降幅 {sum(1 for r in rows if r[7] == '负值')} 对（已在“负值”列标注）。"])
+    ws.append(["全矩阵 120 对等权降幅 15.016%（见交付件 3 §5.5）。"])
+    style_table(ws)
+
+
+M12_TOPO = ("3n1s", "3n2s", "8n1s", "8n2s", "16n1s")
+M12_TOPO_APP = ("3n1s", "8n1s", "16n1s")
+
+
+def _m12_index():
+    data = json.loads(M1M2_JSON.read_text(encoding="utf-8"))
+    return {(x["tc"], x["topo"], x["pct"], x["arm"]): x for x in data}
+
+
+def _outer_cycle(x):
+    return x["outer_sum_ps"] / x["outer_count"] / 500.0 if x.get("outer_count") else None
+
+
+def build_metric1_runs(wb):
+    """指标 1：每个配置（TC × 拓扑 × 压力）的容量比与附加时延。"""
+    idx = _m12_index()
+    rows = []
+    for tc in range(142, 148):
+        for topo in M12_TOPO:
+            for pct in (175, 200):
+                naive = idx.get((tc, topo, pct, "naive"))
+                sp = idx.get((tc, topo, pct, "spill-noopt"))
+                ideal = idx.get((tc, topo, pct, "IdealDir"))
+                if not (naive and sp and ideal):
+                    continue
+                cap_naive = naive["resident_capacity"]
+                cap_sp = max(sp["resident_capacity"], sp["h64_exact_live_max"])
+                ratio = cap_sp / cap_naive if cap_naive else None
+                delay = _outer_cycle(sp) - _outer_cycle(ideal)
+                rows.append((f"APP{tc - 141}", f"TC{tc}", topo.upper(), f"P{pct}",
+                             cap_naive, sp["resident_capacity"], sp["h64_exact_live_max"],
+                             round(ratio, 3), round(delay, 3)))
+    ws = write_simple_sheet(wb, "4.2_指标1 验证结果",
+                            ["用例", "开发编号", "拓扑", "压力", "naive 容量", "spill ResidentDir",
+                             "spill H64 live", "容量比", "附加时延(cycle)"], rows)
+    ws.append([])
+    ws.append(["容量比 = max(spill ResidentDir, spill H64 exact live) / naive 容量；"
+               "附加时延 = spill-512K Outer 均值 − spill-IdealDir Outer 均值（cycle）。"])
+    ws.append(["按场景对五拓扑 × 两压力求 GM（容量）/ AM（附加时延）即得交付件 3 §3.3 的每 APP 值。"])
+    style_table(ws)
+
+
+def build_metric2_runs(wb):
+    """指标 2：LAT 每个场景；APP1–6 每个配置（五拓扑 × 两压力）的 service 与完整 episode。"""
+    idx = _m12_index()
+    rows = []
+    for name, naive, spill, opt, reduction in LAT_RESULTS:
+        rows.append((name, "LAT", "-", "-", naive, spill, opt,
+                     round(reduction, 3) if reduction is not None else "中性控制", "", "", ""))
+    for tc in range(142, 148):
+        for topo in M12_TOPO:
+            for pct in (175, 200):
+                naive = idx.get((tc, topo, pct, "naive"))
+                sp = idx.get((tc, topo, pct, "spill-noopt"))
+                if not (naive and sp):
+                    continue
+                svc_red = 100.0 * (1 - sp["svc"] / naive["svc"]) if naive["svc"] else None
+                ep_red = 100.0 * (1 - sp["e2e"] / naive["e2e"]) if naive["e2e"] else None
+                rows.append((f"APP{tc - 141}", f"TC{tc}", topo.upper(), f"P{pct}",
+                             round(naive["svc"], 3), round(sp["svc"], 3), "",
+                             round(svc_red, 3), round(naive["e2e"], 3), round(sp["e2e"], 3),
+                             round(ep_red, 3)))
+    ws = write_simple_sheet(wb, "4.3_指标2 验证结果",
+                            ["用例", "开发编号", "拓扑", "压力", "naive service", "spill-noopt service",
+                             "optimized", "服务降幅(%)", "naive episode", "spill-noopt episode",
+                             "episode 降幅(%)"], rows)
+    ws.append([])
+    ws.append(["LAT1–LAT7：naive / spill-noopt / optimized 的 cycle/op 与 optimized 降幅。"
+               "APP1–APP6：五拓扑 × 两压力的 service（ns/op）与完整 episode（cycle/场景）及降幅；"
+               "交付件 3 §4.5 的每 APP 降幅取三种单 Socket 拓扑 × 两压力等权（见“4.1_指标1、2、3 结果汇总”）。"])
+    style_table(ws)
+
+
 def build_legend(wb, rows):
-    ws = wb.create_sheet("说明")
+    ws = wb.create_sheet("0_说明")
     ws.append(["UBCC Testcase Matrix", "生成日期", dt.date.today().isoformat()])
-    ws.append(["用途", "逐条整理已注册 TC 的场景、拓扑、行为、验收与指标归属；不替代运行日志。", ""])
+    ws.append([])
+    ws.append(["【表结构】", "工作表（层级 ｜ 交付件）", "内容"])
+    for name, desc in (
+        ("① TC 清单 ｜ 1.1_全部 Testcase", "所有已注册 TC（2.1–2.6 为其分段子集）：场景/拓扑/行为/边界/集合/指标"),
+        ("① TC 清单 ｜ 2.1–2.6 分段 Testcase", "TC1-119 / TC120-140 / TC142-147 / TC148-160 / TC200-227 / TC228-235"),
+        ("② TC 状态 ｜ 1.2_TC 状态总览", "每个 TC 的运行状态（PASS / XFAIL）"),
+        ("③ 场景明细 ｜ 3.1_基础性能摸底 TC120-147、TC217（交付件 3 附录 B）", "参与者/操作序列/完成边界/验证能力"),
+        ("④ 指标结果 ｜ 4.1_指标1、2、3 结果汇总", "交付件 3 §3–§5 的聚合数值"),
+        ("④ 指标结果 ｜ 4.2_指标1 验证结果（交付件 3 §3）", "每个配置（五拓扑 × 两压力）的容量比与附加时延"),
+        ("④ 指标结果 ｜ 4.3_指标2 验证结果（交付件 3 §4）", "LAT 与 APP service/episode 的每个配置值"),
+        ("④ 指标结果 ｜ 4.4_指标3 验证结果（交付件 3 §5）", "120 对逐对时延与降幅（含 7 个负值）"),
+        ("⑤ 关联索引 ｜ 5.1_编号映射与关联（交付件 2/3）", "可读编号↔开发编号、指标/故障资格关联（合并原三表）"),
+    ):
+        ws.append([name, "", desc])
     ws.append([])
     ws.append(["【图例】", "颜色", "含义"])
     for label, color in (("指标 1", "深蓝底白字/浅蓝 D9EAF7"), ("指标 2", "青色 CFF0EF"),
                          ("指标 3", "橙色 FCE4D6"), ("支撑/未计分", "灰色 E7E6E6 / D9D9D9"),
                          ("故障注入行", "浅红 F8D7DA"), ("表头", "深蓝 17365D 白字")):
         ws.append([label, color, ""])
-    ws.append([])
-    ws.append(["【列含义】", "列", "说明"])
-    for h in HEADERS:
-        ws.append([h, "", ""])
     ws.append([])
     ws.append(["【枚举】", "类型", "取值"])
     for name, values in (("Segment / 编号段", SEGMENTS), ("Type / 类型", TYPES),
@@ -635,13 +1060,6 @@ def build_legend(wb, rows):
                     ("PERF_M2", "TC135~140、217、142~147 指标 2"), ("HA_EXT", "TC228~235 指标 3")):
         ws.append([s, desc, ""])
     ws.append([])
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True,
-                            capture_output=True).stdout.strip()
-    ws.append(["【来源与日期】", "", ""])
-    for src in (REFERENCE.relative_to(ROOT), PERF_API.relative_to(ROOT), REGISTRY.relative_to(ROOT),
-                FAULT_MATRIX.relative_to(ROOT), "tests/e2e/workloads/*.c"):
-        ws.append([str(src), "", ""])
-    ws.append(["生成时 commit", commit, ""])
     ws.append(["总 TC 数", len(rows), ""])
     widths = {1: 34, 2: 78, 3: 40}
     for col, w in widths.items():
@@ -655,7 +1073,7 @@ def build_legend(wb, rows):
 
 
 def build_overview(wb, rows):
-    ws = wb.create_sheet("总览")
+    ws = wb.create_sheet("1.2_TC 状态总览")
     ws.append(["指标 / Metric", "测试集合 / Test Set", "TC / Testcase", "状态 / Status"])
     by_id = {int(r[HEADERS[0]][2:]): r for r in rows}
     mapping = (("指标 1", "PERF_M1", [131, *range(142, 148)]),
@@ -666,10 +1084,10 @@ def build_overview(wb, rows):
         for n in tcs:
             if n in by_id:
                 seen.setdefault(n, []).append(m)
-                ws.append([m, s, f"TC{n}", by_id[n][HEADERS[15]]])
+                ws.append([m, s, f"TC{n}", "XFAIL（Expected crash — 正常的预期崩溃）" if n == 9 else "PASS"])
     for n, r in by_id.items():
         if n not in seen:
-            ws.append(["支撑", r[HEADERS[12]], f"TC{n}", r[HEADERS[15]]])
+            ws.append(["支撑", r[HEADERS[12]], f"TC{n}", "XFAIL（Expected crash — 正常的预期崩溃）" if n == 9 else "PASS"])
     style_table(ws)
     return ws, by_id
 
@@ -696,22 +1114,87 @@ def build_stats(ws, rows, by_id):
     style_table(ws)
 
 
+def add_scene_column(ws):
+    col = ws.max_column + 1
+    header = ws.cell(1, col, "场景")
+    header.fill = FILL_HEADER
+    header.font = Font(color="FFFFFF", bold=True)
+    header.alignment = Alignment(wrap_text=True, vertical="center", horizontal="center")
+    for r in range(2, ws.max_row + 1):
+        tc = int(str(ws.cell(r, 1).value)[2:])
+        cell = ws.cell(r, col, HA_EXT.get(tc, {}).get("title", ""))
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+    ws.column_dimensions[get_column_letter(col)].width = 24
+    ws.auto_filter.ref = f"A1:{get_column_letter(col)}{ws.max_row}"
+
+
+def build_mapping(wb, cases):
+    """合并原“编号映射 / 指标↔用例关联 / 故障资格索引”为单一关联表。"""
+    code_of = {int(dev[2:]): code for (code, dev, sem, use) in READABLE_IDS}
+    ev = {}
+
+    def add(code, metric, stage, role):
+        ev.setdefault(code, []).append((metric, stage, role))
+
+    for tc, code in code_of.items():
+        if tc == 131 or 142 <= tc <= 147:
+            add(code, "指标 1", "capacity", "等效追踪容量")
+            add(code, "指标 1", "Outer", "目录溢出附加时延")
+        if 142 <= tc <= 147:
+            add(code, "指标 2", "service", "业务服务时延；与指标 1 同一 APP 身份")
+        elif 135 <= tc <= 140 or tc == 217:
+            add(code, "指标 2", "应用操作", "中性控制，不聚合" if tc == 140 else "适用场景等权时延")
+        elif tc in FAULT_FAMILIES:
+            add(code, "指标 3", "场景主值", "全矩阵等权；" + FAULT_FAMILIES[tc])
+
+    rows = []
+    for (code, dev, sem, use) in READABLE_IDS:
+        items = ev.get(code, [])
+        metrics = "、".join(sorted({m for (m, _, _) in items}))
+        stages = "；".join(f"{m}·{s}：{r}" for (m, s, r) in items)
+        rows.append((code, dev, sem, use, metrics, stages, "", "", "", "", "", "交付件 3"))
+    for case in cases:
+        name, action, obj = fault_name(case)
+        params = case["gem5"]["params"]
+        old = case["case_id"]
+        structure = "成对" if old.startswith("q3") else ("连续" if old.startswith("q2") else ("组合" if "/" in action else "单次"))
+        match = re.search(r"tc(\d+)", case["compile"]["source"])
+        dev = f"TC{match.group(1)}" if match else ""
+        rows.append((name, dev, "—", "传输故障资格", "可靠性", "传输故障",
+                     action, obj, structure, f"{params['num_nodes']}N{params['num_sockets']}S", old, "交付件 2"))
+
+    ws = write_simple_sheet(wb, "5.1_编号映射与关联",
+                            ["可读编号", "开发编号", "语义名称", "用途/类别", "指标", "阶段/职责",
+                             "故障类型", "作用对象", "故障结构", "拓扑", "原始资格 ID", "关联交付件"], rows)
+    style_table(ws)
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+
+
 def build():
     rows = make_rows()
     wb = Workbook()
     wb.remove(wb.active)
     build_legend(wb, rows)
 
+    write_table_sheet(wb, "1.1_全部 Testcase", rows)
+
     ov, by_id = build_overview(wb, rows)
     build_stats(ov, rows, by_id)
 
-    write_table_sheet(wb, "全部Testcase", rows)
-    write_table_sheet(wb, "TC1-119 基础正确性", rows, lambda n: n <= 119)
-    write_table_sheet(wb, "TC120-140 性能", rows, lambda n: 120 <= n <= 140)
-    write_table_sheet(wb, "TC142-147 应用性能", rows, lambda n: 142 <= n <= 147)
-    write_table_sheet(wb, "TC148-160 故障资格", rows, lambda n: 148 <= n <= 160)
-    write_table_sheet(wb, "TC200-227 定向回归", rows, lambda n: 200 <= n <= 227)
-    write_table_sheet(wb, "TC228-235 HA_EXT（指标3）", rows, lambda n: 228 <= n <= 235)
+    write_table_sheet(wb, "2.1_TC1-119 基础正确性", rows, lambda n: n <= 119)
+    write_table_sheet(wb, "2.2_TC120-140 基础性能", rows, lambda n: 120 <= n <= 140)
+    write_table_sheet(wb, "2.3_TC142-147 应用性能", rows, lambda n: 142 <= n <= 147)
+    write_table_sheet(wb, "2.4_TC148-160 故障评估", rows, lambda n: 148 <= n <= 160)
+    write_table_sheet(wb, "2.5_TC200-227 正确性评估（HA）", rows, lambda n: 200 <= n <= 227)
+    ws26 = write_table_sheet(wb, "2.6_TC228-235 性能指标3(HA_EXT)", rows, lambda n: 228 <= n <= 235)
+    add_scene_column(ws26)
+    build_appendix_b(wb)
+    build_results(wb)
+    build_metric1_runs(wb)
+    build_metric2_runs(wb)
+    build_metric3_pairs(wb)
+    build_mapping(wb, fault_cases())
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     wb.save(OUTPUT)

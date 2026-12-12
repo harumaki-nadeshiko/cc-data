@@ -2,12 +2,16 @@
 // capacity waiter replay itself forever while its target set remains full.
 
 #include "modules/ubiomodule/UBCCController.hh"
+#include "modules/ubiomodule/UpgradeWire.hh"
+#include "protocol/TestOnlyOrderFaults.hh"
 
 #include <cassert>
 #include <cstdio>
 #include <cstring>
 #include <functional>
 #include <vector>
+#include <sys/wait.h>
+#include <unistd.h>
 
 using namespace cc::glob;
 
@@ -74,6 +78,22 @@ class CaptureOutbound final : public UBCCOutboundIf
     }
 };
 
+class SynchronousUpgradeFillHost final : public UBCCHostIf
+{
+  public:
+    UBCCController *controller = nullptr;
+    uint64_t hostCurrentTick() const override { return 1; }
+    void hostIssueBackstoreRead(uint64_t pa) override {
+        controller->onBackstoreFillComplete(pa, true, {MESIState::G_S, 4, 7});
+    }
+    void hostIssueBackstoreWrite(uint64_t) override {}
+    void hostIssueBackstoreDelete(uint64_t) override {}
+    void readDsmData(uint64_t, std::function<void(const uint8_t*)> cb) override {
+        if (cb) cb(nullptr);
+    }
+    void writeDsmData(uint64_t, const uint8_t*) override {}
+};
+
 class RetryLookupHost final : public UBCCHostIf
 {
   public:
@@ -106,6 +126,260 @@ class RetryLookupHost final : public UBCCHostIf
 int
 main()
 {
+    // TC262: preserve an accepted Clear's exact receipt through the real
+    // controller stamping boundary after HomeOrder has compacted its ReadReq.
+    {
+        const char *gate = std::getenv("EP_SE_PRIMITIVES");
+        const std::string savedGate = gate ? gate : "";
+        setenv("EP_SE_PRIMITIVES", "1", 1);
+        UBCCController c(0, 0, nullptr, 64, 0, 64, 1, 3);
+        HoldBackstoreHost h;
+        CaptureOutbound out;
+        c.setHost(&h); c.setOutbound(&out); c.setBatchRsEnabled(true);
+        constexpr uint64_t pa = 0x10001000;
+        assert(c.debugSeedResidentForTest(pa, int(MESIState::G_S), 1, 20, false));
+        CoherenceMessage read;
+        read.h.type = CoherenceMessageType::ReadReq;
+        read.h.srcNode = read.h.requesterNode = 1;
+        read.h.dstNode = read.h.homeNode = 0;
+        read.h.homeLinePa = pa; read.h.reqId = 6001;
+        read.h.order.stream = {901, 1, 1, 17};
+        read.h.order.seq = 9; read.h.order.flags = cc::order::Store;
+        cc::order::setInjectionEpoch(read.h.order, (0x121ULL << 32) | 1);
+        assert(c.acceptOuterOrder(read));
+        assert(c.debugEnqueuePendingRequesterForTest(pa, 1, 0, true, 5, 6001));
+        c.debugReplayPendingRequestersForTest(pa);
+        const auto *live = c.findOutstanding(pa);
+        assert(live && live->stage == OpStage::WAITING_CLEAR);
+        auto clear = read;
+        clear.h.type = CoherenceMessageType::ClearReq;
+        clear.h.epoch = live->baseEpoch;
+        CoherenceMessage response;
+        assert(!c.replayTestOnlyClearReceipt(clear, response));
+        assert(c.processClear(pa, 1, clear.h.epoch, clear.h.reqId, 0));
+        response.h = clear.h; response.h.type = CoherenceMessageType::ClearResp;
+        response.h.srcNode = 0; response.h.dstNode = 1;
+        response.b.clearResp.accepted = true;
+        c.rememberTestOnlyClearReceipt(clear, response);
+        c.stampOuterResponse(response);
+        assert(cc::testonly::clearResponseMatches(clear, response));
+
+        CoherenceMessage retire;
+        retire.h.type = CoherenceMessageType::OuterFenceReq;
+        retire.h.srcNode = 1; retire.h.reqId = 7001;
+        retire.b.outerFenceReq = UBOuterFenceReqBody{};
+        retire.b.outerFenceReq.fence.stream = read.h.order.stream;
+        retire.b.outerFenceReq.fence.cut = read.h.order.seq;
+        retire.b.outerFenceReq.terminalEvidence = 1;
+        assert(c.processOuterFence(retire)); c.pumpOuterFences();
+        assert(c.outerOrderSnapshot().retained == 0);
+        // Prove the retired ReadReq lookup really is empty, not just complete.
+        auto empty = response; empty.h.order = {};
+        c.stampOuterResponse(empty); assert(!empty.h.order.seq);
+        for (int capacity : {1, 2, 64}) {
+            (void)capacity;
+            CoherenceMessage replay;
+            assert(c.replayTestOnlyClearReceipt(clear, replay));
+            c.stampOuterResponse(replay);
+            assert(cc::testonly::clearResponseMatches(clear, replay));
+            assert(std::memcmp(&response, &replay, sizeof(response)) == 0);
+        }
+        auto mustAbort = [&](const std::function<void()> &action) {
+            const pid_t pid = fork(); assert(pid >= 0);
+            if (!pid) { action(); _exit(0); }
+            int status = 0; assert(waitpid(pid, &status, 0) == pid);
+            assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+        };
+        // All architectural/wire identity fields remain strict, including the
+        // injection epoch, CPU/context, socket, request id and coherence epoch.
+        for (unsigned field = 0; field != 10; ++field) {
+            auto bad = clear;
+            switch (field) {
+              case 0: ++bad.h.order.stream.session; break;
+              case 1: ++bad.h.order.stream.cpu; break;
+              case 2: ++bad.h.order.stream.context; break;
+              case 3: ++bad.h.order.stream.generation; break;
+              case 4: ++bad.h.order.seq; break;
+              case 5: ++bad.h.srcNode; break;
+              case 6: ++bad.h.srcSocket; break;
+              case 7: ++bad.h.reqId; break;
+              case 8: ++bad.h.epoch; break;
+              case 9: cc::order::setInjectionEpoch(bad.h.order, (0x122ULL << 32) | 1); break;
+            }
+            mustAbort([&] { CoherenceMessage r; c.replayTestOnlyClearReceipt(bad, r); });
+        }
+        mustAbort([&] {
+            UBCCController missing(0, 0, nullptr, 64, 0, 64, 1, 3);
+            CoherenceMessage r; missing.replayTestOnlyClearReceipt(clear, r);
+        });
+        mustAbort([&] {
+            setenv("EP_SE_PRIMITIVES", "0", 1);
+            CoherenceMessage r; c.replayTestOnlyClearReceipt(clear, r);
+        });
+        if (gate) setenv("EP_SE_PRIMITIVES", savedGate.c_str(), 1);
+        else unsetenv("EP_SE_PRIMITIVES");
+        std::fprintf(stderr, "TC262 retired-ReadReq receipt identity and negatives passed\n");
+    }
+    // Actual wire seam: admission, immutable terminal replay, live accepted and
+    // resident custody use the same function as ubio_main's UpgradeReq case.
+    {
+        UBCCController c(0, 0, nullptr, 64, 0, 64, 1, 3);
+        HoldBackstoreHost h;
+        CaptureOutbound out;
+        c.setHost(&h); c.setOutbound(&out);
+        constexpr uint64_t pa = 0x1000c000;
+        assert(c.debugSeedResidentForTest(pa, int(MESIState::G_S), 6, 7, false));
+        auto req = [&](uint64_t id, uint64_t seq) {
+            CoherenceMessage m;
+            m.h.type = CoherenceMessageType::UpgradeReq;
+            m.h.srcNode = m.h.requesterNode = 2; m.h.srcSocket = 0;
+            m.h.homeLinePa = pa; m.h.epoch = 7; m.h.reqId = id;
+            m.h.order.stream = {912, 0, 0, 1};
+            m.h.order.seq = seq; m.h.order.flags = 2;
+            m.b.upgradeReq.desiredPerm = 1;
+            m.b.upgradeReq.cause = uint8_t(UBCC_UpgradeCause::LocalStoreUpgrade);
+            return m;
+        };
+        auto wire = [&](const CoherenceMessage &m) {
+            CoherenceMessage response; bool has = false;
+            assert(handleOuterUpgradeWire(c, 0, 0, m, response, has));
+            assert(has); return response;
+        };
+        assert(c.processOuterUpgradeReq(pa, 1, 7, 101, 1,
+            UBCC_UpgradeCause::LocalStoreUpgrade, nullptr, nullptr, 0));
+        auto b = req(102, 1);
+        assert(wire(b).h.flags == 0); // temp reject retires B, not A
+        assert(c.outerOrderCompleted(b));
+        assert(c.findOutstanding(pa)->reqId == 101);
+        c.removeOutstanding(pa);
+        assert(wire(b).h.flags == 0 && !c.findOutstanding(pa));
+        auto bad = b; bad.b.upgradeReq.desiredPerm = 0;
+        assert(!c.acceptOuterOrder(bad));
+        bad = b; bad.h.order.seq++;
+        assert(!c.acceptOuterOrder(bad));
+        auto fresh = req(103, 2);
+        assert(wire(fresh).h.flags == CFLAG_ACCEPTED);
+        assert(!c.outerOrderCompleted(fresh));
+        assert(wire(fresh).b.upgradeResp.upgradeTargetMask == 2);
+        assert(!c.processOuterUpgradeDone(pa, 2, 7, 102, 0));
+        assert(!c.processOuterUpgradeDone(pa, 2, 8, 103, 0));
+        assert(!c.processOuterUpgradeDone(pa, 2, 7, 103, 1));
+        CoherenceMessage fence;
+        fence.h.type = CoherenceMessageType::OuterFenceReq;
+        fence.h.srcNode = 2; fence.h.srcSocket = 0; fence.h.reqId = 999;
+        fence.b.outerFenceReq = UBOuterFenceReqBody{};
+        fence.b.outerFenceReq.fence.stream = fresh.h.order.stream;
+        fence.b.outerFenceReq.fence.id = 1;
+        fence.b.outerFenceReq.fence.cut = 2;
+        fence.b.outerFenceReq.terminalEvidence = 1;
+        assert(c.processOuterFence(fence));
+        c.pumpOuterFences();
+        assert(c.outerOrderSnapshot().fences == 1);
+        assert(c.processOuterUpgradeDone(pa, 2, 7, 103, 0)); // early Done
+        assert(!c.outerOrderCompleted(fresh));
+        c.pumpOuterFences();
+        assert(c.outerOrderSnapshot().fences == 1);
+        assert(c.processInvalidationAck(pa, 1, out.lastInvalidate.h.epoch,
+                                       out.lastInvalidate.h.reqId));
+        assert(c.outerOrderCompleted(fresh));
+        assert(!c.findOutstanding(pa));
+        c.pumpOuterFences();
+        assert(out.grants.size() == 1);
+        c.pumpOuterFences();
+        assert(out.grants.size() == 1); // no duplicate spontaneous fence response
+        assert(c.processOuterUpgradeDone(pa, 2, 7, 103, 0));
+        // Fill custody: repeated wire requests remain deferred and live.
+        constexpr uint64_t fill = pa + 64;
+        assert(c.debugSeedResidentForTest(fill, int(MESIState::G_S), 4, 7, false));
+        c.directory().setFillPending(fill, true);
+        auto waiting = req(104, 3); waiting.h.homeLinePa = fill;
+        assert(wire(waiting).h.flags == CFLAG_DEFERRED);
+        assert(wire(waiting).h.flags == CFLAG_DEFERRED);
+        assert(c.ownsOuterUpgradeAttempt(fill, 2, 0, 7, 104));
+        assert(!c.outerOrderCompleted(waiting));
+        // Resident replay conflicts, restores, and wire retransmission stays
+        // DEFERRED. Only after the conflict drains can it become accepted.
+        c.directory().setFillPending(fill, false);
+        assert(c.processOuterUpgradeReq(fill, 2, 7, 106, 1,
+            UBCC_UpgradeCause::LocalStoreUpgrade, nullptr, nullptr, 0));
+        c.onBackstoreFillComplete(fill, true, {MESIState::G_S, 4, 7});
+        assert(wire(waiting).h.flags == CFLAG_DEFERRED);
+        assert(!c.outerOrderCompleted(waiting));
+        assert(c.processOuterUpgradeDone(fill, 2, 7, 106, 0));
+        assert(wire(waiting).h.flags == CFLAG_ACCEPTED);
+        assert(c.processOuterUpgradeDone(fill, 2, 7, 104, 0));
+        // Resident notSharer drop uses the original order envelope.
+        auto stale = req(107, 5); stale.h.homeLinePa = fill;
+        c.directory().setFillPending(fill, true);
+        assert(wire(stale).h.flags == CFLAG_DEFERRED);
+        c.onBackstoreFillComplete(fill, true, {MESIState::G_I, 0, 9});
+        assert(c.outerOrderCompleted(stale));
+        assert(!c.ownsOuterUpgradeAttempt(fill, 2, 0, 7, 107));
+        assert(wire(stale).h.flags == CFLAG_BUSY);
+        // Queue saturation has no custody for a new tuple. It is a terminal
+        // temporary reject, never an unowned DEFERRED responsibility.
+        auto full = req(108, 6); full.h.homeLinePa = fill;
+        c.directory().setFillPending(fill, true);
+        for (uint64_t id = 1000; id < 1000 + UBCCController::MAX_PENDING_PER_PA; ++id)
+            assert(c.debugEnqueueResidentWaiterTupleForTest(fill,
+                ResidentOpKind::Read, 1, 0, 9, id,
+                int(UBCCController::ResidentWaitReason::BackstoreFill)));
+        assert(wire(full).h.flags == 0);
+        assert(!c.ownsOuterUpgradeAttempt(fill, 2, 0, 7, 108));
+        assert(c.outerOrderCompleted(full));
+        c.directory().setFillPending(fill, false);
+        assert(c.debugClearResidentWaitersForTest(fill));
+        // notSharer is still BUSY, including after membership changes.
+        auto lost = req(105, 4); lost.h.homeLinePa = pa + 128;
+        assert(wire(lost).h.flags == CFLAG_BUSY);
+        assert(c.outerOrderCompleted(lost));
+        assert(c.debugSeedResidentForTest(lost.h.homeLinePa, int(MESIState::G_S), 4, 7, false));
+        assert(wire(lost).h.flags == CFLAG_BUSY);
+        // Completed rejects still count as arrivals, and compacted rejects
+        // cannot be resurrected after their response cache has been retired.
+        fence.h.reqId = 1001;
+        fence.b.outerFenceReq.fence.id = 2;
+        fence.b.outerFenceReq.fence.cut = 6;
+        fence.b.outerFenceReq.acceptedCount = 7; // one missing arrival
+        fence.b.outerFenceReq.terminalEvidence = 0;
+        assert(c.processOuterFence(fence));
+        c.pumpOuterFences();
+        assert(out.grants.size() == 1);
+        auto arrival = req(109, 6); arrival.h.homeLinePa = pa + 256;
+        assert(wire(arrival).h.flags == CFLAG_BUSY);
+        c.pumpOuterFences();
+        assert(out.grants.size() == 2);
+        auto retire = fence;
+        retire.h.reqId = 1002;
+        retire.b.outerFenceReq.fence.id = 0;
+        retire.b.outerFenceReq.acceptedCount = 0;
+        retire.b.outerFenceReq.terminalEvidence = 1;
+        assert(c.processOuterFence(retire));
+        c.pumpOuterFences();
+        assert(!c.acceptOuterOrder(b));
+    }
+    {
+        UBCCController c(0, 0, nullptr, 64, 128, 64, 1, 3);
+        SynchronousUpgradeFillHost host;
+        CaptureOutbound out;
+        host.controller = &c; c.setHost(&host); c.setOutbound(&out);
+        c.setResidentOverflowPolicy(ResidentOverflowPolicy::Spill);
+        constexpr uint64_t pa = 0x1000d000;
+        assert(c.debugSeedBackstoreForTest(pa, int(MESIState::G_S), 4, 7));
+        CoherenceMessage m, response;
+        m.h.type = CoherenceMessageType::UpgradeReq;
+        m.h.srcNode = m.h.requesterNode = 2; m.h.srcSocket = 0;
+        m.h.homeLinePa = pa; m.h.epoch = 7; m.h.reqId = 8001;
+        m.h.order.stream = {913, 0, 0, 1}; m.h.order.seq = 1; m.h.order.flags = 2;
+        m.b.upgradeReq.desiredPerm = 1;
+        bool has = false;
+        assert(handleOuterUpgradeWire(c, 0, 0, m, response, has));
+        assert(has && response.h.flags == CFLAG_ACCEPTED);
+        assert(c.ownsOuterUpgradeAttempt(pa, 2, 0, 7, 8001));
+        assert(!c.outerOrderCompleted(m));
+        assert(c.processOuterUpgradeDone(pa, 2, 7, 8001, 0));
+        assert(c.outerOrderCompleted(m));
+    }
     // Two one-way sets make same-set capacity and unrelated-set completion
     // deterministic without adding any directory state.
     ResidentDirConfig cfg;
@@ -506,7 +780,7 @@ main()
         liveOverTombstoneReqId));
     assert(!liveOverTombstoneUbcc.findOutstanding(liveOverTombstonePa));
 
-    // TC98 Timing regression: Batch-RS commits a queued read immediately.
+    // TC98/TC246: queued shared reads retain their handshake until Clear.
     // A delayed duplicate of that completed tuple must not enter the pending
     // queue while another requester owns the PA, then resurrect after the
     // blocker retires as a second grant that the requester will never Clear.
@@ -530,11 +804,34 @@ main()
         batchCompletedPa);
     assert(batchCompletedOutbound.grants.size() == 1);
     assert(batchCompletedOutbound.grants[0].h.reqId == batchCompletedReqId);
+    OutstandingRequest *batchLive =
+        batchCompletedIdentityUbcc.findOutstanding(batchCompletedPa);
+    assert(batchLive && batchLive->stage == OpStage::WAITING_CLEAR);
+    assert(batchLive->baseEpoch == batchCommittedEpoch);
+    assert(batchCompletedIdentityUbcc.directory().pinned(batchCompletedPa));
+    DirEntry batchBeforeClear;
+    assert(batchCompletedIdentityUbcc.directory().lookup(
+        batchCompletedPa, batchBeforeClear));
+    assert(batchBeforeClear.epoch == batchCommittedEpoch);
+    // Delay the FIRST Clear beyond the former early tombstone lifetime.
+    cc::Tick delayedClearTick = 20000001;
+    cc::setUbioTickSource(&delayedClearTick);
+    assert(!batchCompletedIdentityUbcc.processClear(
+        batchCompletedPa, 1, batchCommittedEpoch, batchCompletedReqId));
+    assert(!batchCompletedIdentityUbcc.processClear(
+        batchCompletedPa, 2, batchCommittedEpoch, batchCompletedReqId + 1));
+    assert(batchCompletedIdentityUbcc.findOutstanding(batchCompletedPa) == batchLive);
+    assert(batchCompletedIdentityUbcc.processClear(
+        batchCompletedPa, 2, batchCommittedEpoch, batchCompletedReqId));
     assert(!batchCompletedIdentityUbcc.findOutstanding(batchCompletedPa));
     DirEntry batchAfterCommit;
     assert(batchCompletedIdentityUbcc.directory().lookup(
         batchCompletedPa, batchAfterCommit));
     const uint64_t batchEpochAfterCommit = batchAfterCommit.epoch;
+    assert(batchEpochAfterCommit == batchCommittedEpoch + 1);
+    // Duplicate Clear is acknowledged without another commit.
+    assert(batchCompletedIdentityUbcc.processClear(
+        batchCompletedPa, 2, batchCommittedEpoch, batchCompletedReqId));
 
     OutstandingRequest *batchBlocker =
         batchCompletedIdentityUbcc.createOutstanding(
@@ -554,6 +851,7 @@ main()
     assert(batchCompletedIdentityUbcc.directory().lookup(
         batchCompletedPa, batchAfterDuplicate));
     assert(batchAfterDuplicate.epoch == batchEpochAfterCommit);
+    cc::setUbioTickSource(nullptr);
 
     // TC134 regression: a normal spill-policy writeback is neither an
     // eviction nor an async directory sweep. Its durable ack must still clear
@@ -978,6 +1276,16 @@ main()
     assert(reservationUbcc.processClear(
         reservationPa, 4, requesterBaseEpoch, reservationReqId));
     assert(reservationUbcc.directory().lookup(reservationPa, reservationEntry));
+    assert(reservationEntry.epoch == 70);
+    OutstandingRequest *secondShared = reservationUbcc.findOutstanding(reservationPa);
+    assert(secondShared && secondShared->reqId == 4002);
+    assert(reservationUbcc.processClear(reservationPa, 5, 70, 4002));
+    assert(reservationUbcc.directory().lookup(reservationPa, reservationEntry));
+    assert(reservationEntry.epoch == 71);
+    OutstandingRequest *thirdShared = reservationUbcc.findOutstanding(reservationPa);
+    assert(thirdShared && thirdShared->reqId == 4003);
+    assert(reservationUbcc.processClear(reservationPa, 6, 71, 4003));
+    assert(reservationUbcc.directory().lookup(reservationPa, reservationEntry));
     assert(reservationEntry.epoch == 72);
     assert(reservationUbcc.findOutstanding(reservationPa) == nullptr);
 
@@ -998,6 +1306,76 @@ main()
     assert(dataPinUbcc.directory().pinned(dataPinPa));
     dataPinUbcc.releaseWritebackPersistence(dataPinPa, 0, 17, true, 0, 5001, 1);
     assert(!dataPinUbcc.directory().pinned(dataPinPa));
+
+    // Phase1: the fence proof retains a real Batch-RS WAITING_CLEAR past the
+    // historical tombstone window, while excluding other-PE and postcut reads.
+    {
+        UBCCController fenceUbcc(0, 0, nullptr, 64, 0, 0, 1, 3, &commitCfg);
+        HoldBackstoreHost fenceHost;
+        CaptureOutbound fenceOutbound;
+        fenceUbcc.setHost(&fenceHost);
+        fenceUbcc.setOutbound(&fenceOutbound);
+        fenceUbcc.setBatchRsEnabled(true);
+        constexpr uint64_t pa = 0x10001000;
+        assert(fenceUbcc.debugSeedResidentForTest(pa, int(MESIState::G_S), 1, 20, false));
+        auto wire = [&](uint64_t line, uint64_t id, uint64_t seq, unsigned cpu) {
+            CoherenceMessage m;
+            m.h.type = CoherenceMessageType::ReadReq;
+            m.h.srcNode = m.h.requesterNode = 1;
+            m.h.srcSocket = 0; m.h.homeNode = m.h.dstNode = 0;
+            m.h.homeLinePa = line; m.h.reqId = id;
+            m.h.order.stream = {901, cpu, cpu, 1};
+            m.h.order.seq = seq; m.h.order.flags = 1;
+            return m;
+        };
+        const auto read = wire(pa, 6001, 1, 1);
+        assert(fenceUbcc.acceptOuterOrder(read));
+        assert(fenceUbcc.debugEnqueuePendingRequesterForTest(pa, 1, 0, true, 5, 6001));
+        fenceUbcc.debugReplayPendingRequestersForTest(pa);
+        auto *live = fenceUbcc.findOutstanding(pa);
+        assert(live && live->stage == OpStage::WAITING_CLEAR);
+        const uint64_t epoch = live->baseEpoch;
+        CoherenceMessage fence;
+        fence.h.type = CoherenceMessageType::OuterFenceReq;
+        fence.h.srcNode = 1; fence.h.reqId = 7001;
+        fence.b.outerFenceReq = UBOuterFenceReqBody{};
+        fence.b.outerFenceReq.fence.stream = read.h.order.stream;
+        fence.b.outerFenceReq.fence.id = 1;
+        fence.b.outerFenceReq.fence.cut = 1;
+        fence.b.outerFenceReq.acceptedCount = 1;
+        assert(fenceUbcc.processOuterFence(fence));
+        const auto grantCount = fenceOutbound.grants.size();
+        fenceUbcc.pumpOuterFences();
+        assert(fenceOutbound.grants.size() == grantCount);
+        assert(fenceUbcc.acceptOuterOrder(wire(pa + 64, 6002, 2, 1)));
+        assert(fenceUbcc.acceptOuterOrder(wire(pa + 128, 6003, 1, 2)));
+        cc::Tick late = 20000001;
+        cc::setUbioTickSource(&late);
+        fenceUbcc.wakeup();
+        assert(fenceUbcc.findOutstanding(pa) == live);
+        assert(!fenceUbcc.processClear(pa, 1, epoch, 6001, 1));
+        assert(fenceUbcc.findOutstanding(pa) == live);
+        assert(fenceUbcc.processClear(pa, 1, epoch, 6001, 0));
+        assert(fenceUbcc.outerOrderSnapshot().ordinary == 2);
+        fenceOutbound.rejectedGrantPushes = 1;
+        fenceUbcc.pumpOuterFences();
+        assert(fenceOutbound.grants.size() == grantCount);
+        fenceUbcc.pumpOuterFences();
+        assert(fenceOutbound.grants.size() == grantCount + 1);
+        assert(fenceOutbound.grants.back().h.type == CoherenceMessageType::OuterFenceResp);
+        assert(fenceOutbound.grants.back().b.outerFenceResp.fence.cut == 1);
+        assert(fenceUbcc.processOuterFence(fence));
+        fenceUbcc.pumpOuterFences();
+        assert(fenceOutbound.grants.size() == grantCount + 2);
+        late += 20000001;
+        fenceUbcc.wakeup();
+        assert(fenceUbcc.processClear(pa, 1, epoch, 6001, 0));
+        assert(fenceUbcc.processOuterFence(fence));
+        fenceUbcc.pumpOuterFences();
+        assert(fenceOutbound.grants.size() == grantCount + 3);
+        assert(fenceUbcc.findOutstanding(pa) == nullptr);
+        cc::setUbioTickSource(nullptr);
+    }
 
     std::fprintf(stderr, "capacity waiter liveness regression passed\n");
     return 0;

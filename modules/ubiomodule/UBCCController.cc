@@ -1,4 +1,5 @@
 #include "UBCCController.hh"
+#include "configs/DsmSegment.hh"
 
 #include <algorithm>
 #include <cstdio>
@@ -9,6 +10,7 @@
 
 #include "framework/iface/Log.hh"
 #include "NodeAddressMap.hh"
+#include "protocol/TestOnlyOrderFaults.hh"
 
 namespace cc
 {
@@ -108,7 +110,7 @@ UBCCController::UBCCController(int node_id, int socket_id,
     // Precompute DSM local range for isDsmAddr()
     // v4-dual-socket: DSM_(homeNode, homeSocket) layout
     // Hardcoded prototype constants: num_nodes=3, segSize=128MB, NODE_ADDR_SHIFT=40
-    constexpr uint64_t kSegSize = 128ULL * 1024 * 1024;
+    const uint64_t kSegSize = cc::config::dsmSegmentBytes();
     constexpr int kNodeAddrShift = 40;
     // Socket-plane model: num_sockets from constructor parameter.
     int kNumSockets = num_sockets;
@@ -285,6 +287,29 @@ UBCCController::finishH64BloomRebuild(bool ok)
 void
 UBCCController::wakeup()
 {
+    pumpOuterFences();
+    expireAtomicReservations();
+    for(const auto &line:_atomicLiveness.lines) {
+        if(!line.second.turn || !line.second.turn->claimed) continue;
+        auto owner=_atomics.find(line.first);
+        panic_if(owner==_atomics.end() || !owner->second.ownsTurn ||
+            !(owner->second.ownedTurn==line.second.turn->parent.key),
+            "ATOMIC-TURN-ORPHAN line=0x{:x} llReqId={}",line.first,line.second.turn->parent.key.reqId);
+    }
+    std::vector<uint64_t> waitingLines;
+    for(const auto &q:_fairRequests) waitingLines.push_back(q.first);
+    for(uint64_t line:waitingLines) serviceFairRequests(line);
+    waitingLines.clear();
+    for(const auto &q:_atomicWaiting) waitingLines.push_back(q.first);
+    for(uint64_t line:waitingLines) selectAtomic(line);
+    std::vector<uint64_t> atomicLines;
+    for (const auto &item : _atomics) atomicLines.push_back(item.first);
+    for (uint64_t line : atomicLines) advanceAtomic(line);
+    for(auto &line:_atomicRevokes) for(auto &item:line.second) {
+        auto &child=item.second;
+        if(_host && _outbound && _host->hostCurrentTick()>=child.h.readyTick &&
+           _outbound->sendInvalidateReq(child)) child.h.readyTick=_host->hostCurrentTick()+1000000;
+    }
     cleanupTombstones();
     cleanupExpiredRecalls();
     cleanupExpiredInvalidations();
@@ -304,12 +329,29 @@ UBCCController::wakeup()
         framework::LogInfo("UBCC",
                      "[UBCC-STATE] tick={} dir={} outstanding={} tombstones={} "
                       "resident_waiters={} pending_requesters={} "
-                      "capacity={} policy={}",
+                       "capacity={} policy={} controller=ubcc atomic_active={} atomic_waiters={} "
+                       "atomic_replay_inflight={} atomic_replay_done={} atomic_revokes_pending={} "
+                       "atomic_tokens={} atomic_turns={} atomic_continuation_credits={} "
+                       "pending_release=0 cpu_pending_atomics=0 ll_commits={} sc_attempts={} "
+                       "sc_success={} sc_fail_invalid={} sc_fail_expired={} write_commits={} atomic_replays={} "
+                       "revoke_write={} revoke_permission={} revoke_owner={} revoke_expiry={} "
+                       "turn_grants={} turn_releases={} turn_expiries={} max_age={} max_bypass=0",
                      now, _directory.count(), _outstandingReqs.size(),
                       tombstoneCount, residentWaiterCount, pendingRequesterCount,
                       _directory.capacity(),
                        _overflowPolicy == ResidentOverflowPolicy::NaiveEvict
-                           ? "naive" : "spill");
+                            ? "naive" : "spill", _atomics.size(),_atomicLiveness.waiters(),
+                       _atomicReplay.inflight(),_atomicReplay.occupancy()-_atomicReplay.inflight(),
+                       _atomicRevokes.size(),_atomicReservations.occupancy(),_atomicLiveness.turns(),
+                       _atomicReplay.continuationOccupancy(),_llCommits,_scAttempts,_scSuccess,
+                       _scAttempts-_scSuccess,_revokeExpiry,_writeCommits,_atomicReplays,
+                       _revokeWrite,_revokePermission,_revokeOwner,_revokeExpiry,
+                       _atomicLiveness.grants,_atomicLiveness.releases,_atomicLiveness.expiries,_atomicLiveness.maxAge);
+        for(const auto &p:_atomicLiveness.monitors) framework::LogInfo("UBCC",
+            "[ATOMIC-MONITOR] node={} socket={} cpu={} context={} generation={} accepted={} returned={} success={}",
+            std::get<1>(p.first),std::get<2>(p.first),std::get<3>(p.first).cpu,
+            std::get<3>(p.first).context,std::get<3>(p.first).generation,
+            p.second.accepted,p.second.returned,p.second.success);
         const bool sameState =
             _diagLastResidentCount == _directory.count() &&
             _diagLastOutstandingCount == _outstandingReqs.size() &&
@@ -332,6 +374,9 @@ UBCCController::wakeup()
             _diagStableDumped = true;
         }
         _lastStateLogTick = now;
+        framework::LogInfo("UBCC", "[HOME-ORDER-STATE] controller=ubcc home={}:{} tick={} {}",
+                           _nodeId, _socketId, now, outerOrderResponsibilities());
+        framework::LogInfo("UBCC", "{}", _homeOrder.detail(now));
     }
     if (_h64BloomAllMisses)
         advanceH64BloomRebuild();
@@ -821,6 +866,7 @@ UBCCController::refreshPinnedBit(uint64_t linePa)
     }
     bool pin = false;
     pin = pin || (_outstandingReqs.find(linePa) != _outstandingReqs.end());
+    pin = pin || _atomics.count(linePa) || _atomicLiveness.pinned(linePa);
     auto pit = _pendingRequesters.find(linePa);
     pin = pin || (pit != _pendingRequesters.end() && !pit->second.empty());
     auto rit = _residentWaiters.find(linePa);
@@ -1228,6 +1274,11 @@ UBCCController::replayResidentWaiters(uint64_t linePa)
         bool restore = false;  // whether to push the waiter back
 
         switch (pr.opKind) {
+        case ResidentOpKind::Atomic:
+            // The atomic context owns the complete descriptor, never replay as RU.
+            // wakeup() advances it after this metadata completion unwinds.
+            stop = true;
+            break;
         case ResidentOpKind::WritebackPrepare: {
             // Do not publish data or release ownership during metadata replay.
             // The original wire transaction retries reservation after fill.
@@ -1276,7 +1327,7 @@ UBCCController::replayResidentWaiters(uint64_t linePa)
             bool ok = processOuterUpgradeReq(
                 linePa, pr.node, pr.epoch, pr.reqId,
                 pr.upgradeDesiredPerm, pr.upgradeCause, &notSharer, &deferred,
-                pr.socket);
+                pr.socket, &pr.upgradeRequest);
             if (!ok) {
                 if (notSharer) {
                     // The requester permanently lost sharer status. It already
@@ -1286,18 +1337,36 @@ UBCCController::replayResidentWaiters(uint64_t linePa)
                     // valid again and would otherwise leak forever.
                     restore = false;
                     stop = false;
+                    // Drop only this tuple, including a copy queued during replay.
+                    auto &queue = it->second;
+                    queue.erase(std::remove_if(queue.begin(), queue.end(),
+                        [&](const PendingRequester &e) {
+                            return e.opKind == ResidentOpKind::Upgrade &&
+                                e.node == pr.node && e.socket == pr.socket &&
+                                e.epoch == pr.epoch && e.reqId == pr.reqId;
+                        }), queue.end());
+                    CoherenceMessage response;
+                    response.h = pr.upgradeRequest.h;
+                    response.h.type = CoherenceMessageType::UpgradeResp;
+                    response.h.srcNode = _nodeId;
+                    response.h.srcSocket = _socketId;
+                    response.h.dstNode = pr.node;
+                    response.h.dstSocket = pr.socket >= 0 ? pr.socket : 0;
+                    response.h.flags = CFLAG_BUSY;
+                    response.b.upgradeResp.upgradeTargetMask = 0;
+                    response.b.upgradeResp.committedEpoch = getEpochForLine(linePa);
+                    finishOuterUpgradeReject(pr.upgradeRequest, response);
+                    if (_outbound && !_outbound->sendUpgradeResp(response))
+                        fatal("UBCC deferred terminal UpgradeResp send failed");
                     framework::LogWarn("UBCC",
                             "[RESIDENT-WAITER-UPGRADE-DROP-NOT-SHARER] home={} "
                             "pa=0x{:x} node={} reqId={}",
                             _nodeId, linePa, pr.node, pr.reqId);
                     break;
                 }
-                // fillPending/wbPending guard: if the upgrade re-enqueued
-                // itself behind a resident fill/wb, do NOT push the stale
-                // popped copy back — the new copy (from handleResidentMiss)
-                // is already in the queue and will replay after the fill.
-                restore = (!_directory.fillPending(linePa) &&
-                           !_directory.wbPending(linePa));
+                // Requeue only when resident admission did not retain a copy.
+                restore = !ownsOuterUpgradeAttempt(linePa, pr.node, pr.socket,
+                    pr.epoch, pr.reqId);
                 if (restore) {
                     framework::LogWarn("UBCC", "[RESIDENT-WAITER-REPLAY-UPGRADE-REJECT] home={} "
                            "pa=0x{:x} node={} reqId={}",
@@ -1317,6 +1386,8 @@ UBCCController::replayResidentWaiters(uint64_t linePa)
                 if (_outbound && upgrade && upgrade->reqId == pr.reqId) {
                     CoherenceMessage response;
                     response.h.type = CoherenceMessageType::UpgradeResp;
+                    response.h.order = _homeOrder.stampFor(CoherenceMessageType::UpgradeReq,
+                        linePa, pr.node, pr.socket, pr.reqId);
                     response.h.srcNode = _nodeId;
                     response.h.srcSocket = _socketId;
                     response.h.dstNode = pr.node;
@@ -1535,7 +1606,7 @@ UBCCController::processOuterRequest(
     Tick *outGrantVisibleTick, Tick *outSentinelVisibleTick,
     bool *outRecallNeeded, int *outRecallOwnerNode,
     GrantDataSource *outDataSource,
-    uint64_t *outAuthEpoch, uint64_t *outGrantEpoch)
+    uint64_t *outAuthEpoch, uint64_t *outGrantEpoch, const CoherenceMessage *wireRequest)
 {
     baseEpoch = normalizeEpoch(baseEpoch);
 
@@ -1571,6 +1642,21 @@ UBCCController::processOuterRequest(
             "requester={}:{} incomingEpoch={} reqId={} action=drop",
             _nodeId, line_pa, requesterNode, requesterSocket, baseEpoch, reqId);
         return static_cast<UBCC_OuterGrantType>(-1);
+    }
+
+    // Stable FIFO parent identity is independent of directory epoch/reissue.
+    const AtomicKey fairKey{{0,uint16_t(requesterNode),uint16_t(requesterSocket)},reqId};
+    const auto *priorGrant=findOutstanding(line_pa);
+    const bool recovery=priorGrant && priorGrant->requesterNode==requesterNode &&
+        priorGrant->requesterSocket==requesterSocket && priorGrant->reqId==reqId;
+    if(!recovery && (_atomicLiveness.pinned(line_pa) || _atomics.count(line_pa))) {
+        PendingRequester pending;
+        pending.opKind=ResidentOpKind::Read; pending.node=requesterNode; pending.socket=requesterSocket;
+        pending.reqType=reqType; pending.writeIntent=writeIntent; pending.epoch=baseEpoch; pending.reqId=reqId;
+        if(wireRequest) pending.upgradeRequest=*wireRequest;
+        if(!retainFairRequest(line_pa,pending,1) ||
+            !_atomicLiveness.eligible(line_pa,fairKey,1) || _atomics.count(line_pa))
+            return static_cast<UBCC_OuterGrantType>(-1);
     }
 
     // H64: if DSM persistence is pending for this PA, queue the requester.
@@ -1894,6 +1980,14 @@ UBCCController::processOuterRequest(
             requesterNode, requesterSocket, baseEpoch, reqId);
     }
 
+    // Permission can permit silent stores even for RU(writeIntent=false).
+    // Duplicate/stale identities have already returned above.
+    if(reqType==UBCC_OuterReqType::GlobalReadUnique) {
+        revokeAtomicReservations(line_pa);
+        if(_atomicRevokes.count(line_pa)) return static_cast<UBCC_OuterGrantType>(-1);
+    }
+    if(_atomicLiveness.eligible(line_pa,fairKey,1) && !_fairReplayActive.count(line_pa))
+        _atomicLiveness.begin(line_pa,curTick());
     // Record grant-visible tick
     Tick grantVisibleTick = curTick();
     Tick sentinelVisibleTick = curTick();
@@ -1998,10 +2092,6 @@ UBCCController::processOuterRequest(
                     otherSharers &= ~(1ULL << requesterNode);
                 otherSharers &= ~_exitedPeerNodesMask;
 
-                // F6: If requester is an existing sharer, this is a local
-                // upgrade. Defer to the UPGRADE_PENDING path (§4.1.3 G_S row).
-                // Do NOT create INVALIDATE here — let processOuterUpgradeReq
-                // handle it via the EP-RNF upgrade handshake.
                 bool isExistingSharer = (requesterNode >= 0) &&
                     (entry.sharersMask & (1ULL << requesterNode));
                 // Optional data-bearing RU: an existing global sharer can
@@ -2011,11 +2101,13 @@ UBCCController::processOuterRequest(
                 // so queued/replayed requests retain the ordinary RU identity.
                 // Permission-only UpgradeReq remains on UPGRADE_PENDING.
                 if (isExistingSharer && !ruCombineEnabled()) {
-                    framework::LogInfo("UBCC","[UBCC-SHARER-UPGRADE] pa=0x{:x} requester={} "
-                           "is existing sharer — deferring to UPGRADE_PENDING",
-                           line_pa, requesterNode);
-                    return static_cast<UBCC_OuterGrantType>(-1);
+                    framework::LogInfo("UBCC","[RU-RECOVERY] phase=split_required home={} pa=0x{:x} requester={}:{} reqId={} epoch={}",
+                        _nodeId,line_pa,requesterNode,requesterSocket,reqId,baseEpoch);
+                    return UBCC_OuterGrantType::SplitRequired;
                 }
+                if(isExistingSharer) framework::LogInfo("UBCC",
+                    "[RU-COMBINED] home={}:{} pa=0x{:x} requester={}:{} reqId={} epoch={} other_mask=0x{:x}",
+                    _nodeId,_socketId,line_pa,requesterNode,requesterSocket,reqId,baseEpoch,otherSharers);
 
                 if (otherSharers != 0) {
                     framework::LogWarn("UBCC","[UBCC-INVALIDATE-CREATE] home={} pa=0x{:x} requester={} "
@@ -2522,6 +2614,8 @@ UBCCController::initiateRecall(uint64_t line_pa, const DirEntry &entry,
 
     CoherenceMessage msg;
     msg.h.type = CoherenceMessageType::RecallReq;
+    msg.h.order = _homeOrder.stampFor(CoherenceMessageType::ReadReq,
+        line_pa, recallOreq.requesterNode, recallOreq.requesterSocket, recallOreq.reqId);
     msg.h.srcNode = _nodeId;
     msg.h.srcSocket = _socketId;
     msg.h.dstNode = ownerNode;
@@ -2808,6 +2902,7 @@ UBCCController::processRecallResponse(uint64_t line_pa, int ownerNode,
 bool
 UBCCController::isLineBusy(uint64_t line_pa) const
 {
+    if (_atomics.count(line_pa)) return true;
     if (_writeReservations.count(line_pa))
         return true;
     // v4: Check outstanding requests for non-terminal stages
@@ -3028,6 +3123,8 @@ UBCCController::processInvalidationAck(uint64_t line_pa, int ackNode,
             }
             CoherenceMessage notifyMsg;
             notifyMsg.h.type = CoherenceMessageType::UpgradeAckNotify;
+            notifyMsg.h.order = _homeOrder.stampFor(CoherenceMessageType::UpgradeReq,
+                line_pa, ost->requesterNode, ost->requesterSocket, ost->reqId);
             notifyMsg.h.srcNode = _nodeId;
             notifyMsg.h.srcSocket = _socketId;
             notifyMsg.h.dstNode = ost->requesterNode;
@@ -3098,6 +3195,9 @@ UBCCController::processInvalidationAck(uint64_t line_pa, int ackNode,
                     return true;
                 }
                 _directory.update(line_pa, currentEntry);
+                _homeOrder.completeTuple(CoherenceMessageType::UpgradeReq,
+                    line_pa, current->requesterNode, current->requesterSocket,
+                    current->reqId, current->baseEpoch);
                 current->stage = OpStage::DONE;
                 current->respTick = curTick();
                 removeOutstanding(line_pa);
@@ -3255,6 +3355,18 @@ UBCCController::processWriteback(uint64_t line_pa, int requesterNode,
                                   const uint8_t *data)
 {
     epochVal = normalizeEpoch(epochVal);
+
+    auto atomic=_atomics.find(line_pa);
+    if(atomic!=_atomics.end() && atomic->second.stage!=AtomicStage::WaitPrior) {
+        auto &a=atomic->second;
+        if(a.owner!=requesterNode || a.predecessor!=epochVal || keepAsClean || !data || a.evaluated)
+            return false;
+        std::memcpy(a.data.data(),data,64);
+        a.ownerReleased=a.dataReady=true;
+        a.executeAfter=_host->hostCurrentTick()+1000;
+        atomicEvent("DATA_READY",a);
+        return true;
+    }
 
     if (_verboseLog) {
         framework::LogInfo("UBCC",
@@ -3516,6 +3628,9 @@ bool
 UBCCController::processStoreCommit(uint64_t line_pa, int requesterNode,
                                    uint64_t epochVal) const
 {
+    auto atomic=_atomics.find(line_pa);
+    if(atomic!=_atomics.end() && atomic->second.stage!=AtomicStage::WaitPrior)
+        return false;
     DirEntry entry;
     if (!_directory.lookup(line_pa, entry))
         return false;
@@ -3535,6 +3650,19 @@ UBCCController::validateWritebackPersistence(uint64_t line_pa,
                                              uint64_t parentEpoch,
                                              int sourceNode) const
 {
+    auto atomic=_atomics.find(line_pa);
+    if(atomic!=_atomics.end() && atomic->second.stage!=AtomicStage::WaitPrior) {
+        const auto &a=atomic->second;
+        if(a.evaluated) return false;
+        if(parentReqId) {
+            auto child=a.children.find(sourceNode);
+            return child!=a.children.end() && child->second.h.reqId==parentReqId &&
+                normalizeEpoch(parentEpoch)==a.predecessor;
+        }
+        if(ownerWriteback)
+            return requesterNode==a.owner && normalizeEpoch(epochVal)==a.predecessor && disposition!=2;
+        return requesterNode==-1 && epochVal==0 && disposition==0;
+    }
     if (parentReqId != 0) {
         // Check the parent BEFORE reservation replay: a reservation must not
         // extend an invalidation publication into a newer directory era.
@@ -3800,6 +3928,10 @@ UBCCController::processEvict(uint64_t line_pa, int evictingNode,
     // ---- M7: Process evict based on current state ----
     bool removedFromSharer = false;
     bool removedFromOwner = false;
+    // Classify before changing the canonical one-hot owner/sharer encoding.
+    // Removing the bit first would hide a dirty owner and silently lose data.
+    int ownerNode = DirEntry::ownerFromSharers(entry);
+    if (ownerNode == evictingNode && DirEntry::protoDirty(entry)) return false;
 
     // Remove from sharer mask if present
     if (evictingNode >= 0) {
@@ -3812,7 +3944,6 @@ UBCCController::processEvict(uint64_t line_pa, int evictingNode,
 
     // If the evicting node is the current owner (clean owner, G_E),
     // clear ownership.
-    int ownerNode = DirEntry::ownerFromSharers(entry);
     if (ownerNode >= 0 && ownerNode == evictingNode) {
         // Only clean owners (G_E) can evict without writeback.
         // Dirty owners (G_M) must writeback first.
@@ -3879,17 +4010,88 @@ UBCCController::processEvict(uint64_t line_pa, int evictingNode,
 // ---- v4: Local Upgrade Management (§4.1.4) ----
 
 bool
+UBCCController::ownsOuterUpgradeAttempt(uint64_t line, int node, int socket,
+                                       uint64_t epoch, uint64_t reqId) const
+{
+    auto outstanding = _outstandingReqs.find(line);
+    if (outstanding != _outstandingReqs.end()) {
+        const auto &o = outstanding->second;
+        if (o.opType == OpType::UPGRADE_PENDING && o.requesterNode == node &&
+            o.requesterSocket == socket && o.baseEpoch == normalizeEpoch(epoch) &&
+            o.reqId == reqId) return true;
+    }
+    auto waiters = _residentWaiters.find(line);
+    if (waiters != _residentWaiters.end())
+        for (const auto &w : waiters->second)
+            if (w.opKind == ResidentOpKind::Upgrade && w.node == node &&
+                w.socket == socket && w.epoch == normalizeEpoch(epoch) &&
+                w.reqId == reqId) return true;
+    return false;
+}
+
+bool
+UBCCController::replayOuterUpgradeReject(const CoherenceMessage &request,
+                                        CoherenceMessage &response) const
+{
+    CoherenceMessage cached;
+    if (!_homeOrder.replay(request, cached) ||
+        cached.h.type != CoherenceMessageType::UpgradeResp ||
+        (cached.h.flags & (CFLAG_ACCEPTED | CFLAG_DEFERRED))) return false;
+    response = cached;
+    return true;
+}
+
+void
+UBCCController::finishOuterUpgradeReject(const CoherenceMessage &request,
+                                        CoherenceMessage &response)
+{
+    if (request.h.type != CoherenceMessageType::UpgradeReq ||
+        response.h.type != CoherenceMessageType::UpgradeResp ||
+        (response.h.flags & (CFLAG_ACCEPTED | CFLAG_DEFERRED)) ||
+        ownsOuterUpgradeAttempt(request.h.homeLinePa, request.h.requesterNode,
+            request.h.srcSocket, request.h.epoch, request.h.reqId))
+        fatal("UBCC terminal Upgrade reject still owns custody or is not a reject");
+    if (replayOuterUpgradeReject(request, response)) return;
+    response.h.order = request.h.order;
+    const bool remembered = _homeOrder.rememberResponse(request, response);
+    _homeOrder.complete(request);
+    if (remembered) {
+        const auto &s = request.h.order.stream;
+        framework::LogInfo("UBCC", "[HOME-ORDER-REJECT-DONE] node={} socket={} "
+            "stream={}:{}:{}:{} seq={} reqId={} line=0x{:x} reason={} custody=none",
+            request.h.srcNode, request.h.srcSocket, s.session, s.cpu, s.context,
+            s.generation, request.h.order.seq, request.h.reqId, request.h.homeLinePa,
+            (response.h.flags & CFLAG_BUSY) ? "notSharer" : "temporary");
+    }
+}
+
+bool
 UBCCController::processOuterUpgradeReq(
     uint64_t line_pa, int requesterNode,
     uint64_t epoch, uint64_t reqId,
     int desiredPerm, UBCC_UpgradeCause cause,
-    bool* outNotSharer, bool* outDeferred, int requesterSocket)
+    bool* outNotSharer, bool* outDeferred, int requesterSocket,
+    const CoherenceMessage *wireRequest)
 {
     epoch = normalizeEpoch(epoch);
     if (outNotSharer)
         *outNotSharer = false;
     if (outDeferred)
         *outDeferred = false;
+
+    // An accepted retransmission precedes directory/sharer checks. Its mask is
+    // live state, never a terminal response-cache snapshot.
+    auto exactOutstanding = [&]() {
+        auto *o = findOutstanding(line_pa);
+        return o && o->opType == OpType::UPGRADE_PENDING &&
+            o->requesterNode == requesterNode && o->requesterSocket == requesterSocket &&
+            o->baseEpoch == epoch && o->reqId == reqId;
+    };
+    if (exactOutstanding()) return true;
+    if (ownsOuterUpgradeAttempt(line_pa, requesterNode, requesterSocket, epoch, reqId)) {
+        if (outDeferred) *outDeferred = true;
+        return false;
+    }
 
     framework::LogInfo("UBCC",
             "UBCC node_id={}: processOuterUpgradeReq PA=0x{:x} "
@@ -3907,11 +4109,25 @@ UBCCController::processOuterUpgradeReq(
     prCtx.reqId = reqId;
     prCtx.upgradeDesiredPerm = desiredPerm;
     prCtx.upgradeCause = cause;
+    if (wireRequest) prCtx.upgradeRequest = *wireRequest;
+    else {
+        prCtx.upgradeRequest.h.type = CoherenceMessageType::UpgradeReq;
+        prCtx.upgradeRequest.h.srcNode = prCtx.upgradeRequest.h.requesterNode = requesterNode;
+        prCtx.upgradeRequest.h.srcSocket = requesterSocket;
+        prCtx.upgradeRequest.h.homeLinePa = line_pa;
+        prCtx.upgradeRequest.h.epoch = epoch;
+        prCtx.upgradeRequest.h.reqId = reqId;
+        prCtx.upgradeRequest.b.upgradeReq.desiredPerm = desiredPerm;
+        prCtx.upgradeRequest.b.upgradeReq.cause = static_cast<uint8_t>(cause);
+    }
     ResidentAccessResult rr = ensureResidentForAccess(
         line_pa, prCtx, entry);
     if (rr != ResidentAccessResult::Ready) {
+        // Capacity eviction can synchronously replay this very waiter.
+        if (exactOutstanding()) return true;
         if (outDeferred)
-            *outDeferred = true;
+            *outDeferred = ownsOuterUpgradeAttempt(line_pa, requesterNode,
+                requesterSocket, epoch, reqId);
         return false;
     }
 
@@ -3919,6 +4135,15 @@ UBCCController::processOuterUpgradeReq(
     if (requesterNode >= 0) {
         uint64_t reqBit = (1ULL << requesterNode);
         if (!(entry.sharersMask & reqBit)) {
+            if(!_fairReplayActive.count(line_pa)) {
+                const AtomicKey key{{0,uint16_t(requesterNode),uint16_t(requesterSocket)},reqId};
+                _atomicLiveness.eraseQueued(line_pa,key,2);
+                auto owner=_fairRequests.find(line_pa);
+                if(owner!=_fairRequests.end()) {
+                    owner->second.erase(std::make_pair(key,uint8_t(2)));
+                    if(owner->second.empty()) _fairRequests.erase(owner);
+                }
+            }
             framework::LogWarn("UBCC",
                     "UBCC node_id={}: upgrade rejected — "
                     "PA=0x{:x} requesterNode={} not in sharersMask=0x{:x}",
@@ -3959,6 +4184,18 @@ UBCCController::processOuterUpgradeReq(
         return false;
     }
 
+    const AtomicKey fairKey{{0,uint16_t(requesterNode),uint16_t(requesterSocket)},reqId};
+    if(_atomicLiveness.pinned(line_pa) || _atomics.count(line_pa)) {
+        if(!retainFairRequest(line_pa,prCtx,2)) return false;
+        if(!_atomicLiveness.eligible(line_pa,fairKey,2) || _atomics.count(line_pa)) {
+            if(outDeferred) *outDeferred=true;
+            return false;
+        }
+    }
+    revokeAtomicReservations(line_pa);
+    if(_atomicRevokes.count(line_pa)) return false;
+    if(_atomicLiveness.eligible(line_pa,fairKey,2) && !_fairReplayActive.count(line_pa))
+        _atomicLiveness.begin(line_pa,curTick());
     // v4: Allocate reserved epoch (committed epoch + 1)
     uint64_t reservedEpoch = allocateReservedEpoch(entry);
 
@@ -4060,9 +4297,11 @@ UBCCController::processOuterUpgradeReq(
 bool
 UBCCController::processOuterUpgradeDone(
     uint64_t line_pa, int requesterNode,
-    uint64_t epoch, uint64_t reqId)
+    uint64_t epoch, uint64_t reqId, int requesterSocket)
 {
     epoch = normalizeEpoch(epoch);
+    if (_homeOrder.completedTuple(CoherenceMessageType::UpgradeReq,
+            line_pa, requesterNode, requesterSocket, reqId, epoch)) return true;
 
     framework::LogInfo("UBCC",
             "UBCC node_id={}: processOuterUpgradeDone PA=0x{:x} "
@@ -4088,6 +4327,7 @@ UBCCController::processOuterUpgradeDone(
 
     // Verify matching tuple
     if (ost->requesterNode != requesterNode ||
+        (requesterSocket >= 0 && ost->requesterSocket != requesterSocket) ||
         normalizeEpoch(ost->baseEpoch) != epoch || ost->reqId != reqId) {
         warn("UBCC node_id={}: UpgradeDone tuple mismatch PA=0x{:x} "
              "incoming requester={} epoch={} reqId={} active requester={} "
@@ -4150,6 +4390,8 @@ UBCCController::processOuterUpgradeDone(
     validateSharersCanonical(line_pa);
 
     // Retire UPGRADE_PENDING
+    _homeOrder.completeTuple(CoherenceMessageType::UpgradeReq,
+        line_pa, requesterNode, ost->requesterSocket, reqId, epoch);
     ost->stage = OpStage::DONE;
     ost->respTick = curTick();
     removeOutstanding(line_pa);
@@ -4175,9 +4417,63 @@ UBCCController::processOuterUpgradeDone(
 // ---- v4: Clear / ClearAck (§3.5) ----
 
 bool
+UBCCController::replayTestOnlyClearReceipt(const CoherenceMessage &request,
+                                         CoherenceMessage &response) const
+{
+    panic_if(!cc::testonly::enabled() ||
+             !cc::testonly::completeQueueClearIdentity(request),
+             "TEST-ONLY Clear receipt incomplete identity or disabled gate");
+    const auto key = std::make_tuple(request.h.homeLinePa, request.h.srcNode,
+                                     request.h.srcSocket);
+    const auto receipt = _testOnlyClearReceipts.find(key);
+    if (receipt != _testOnlyClearReceipts.end() &&
+        receipt->second.request.h.reqId == request.h.reqId) {
+        panic_if(!cc::testonly::sameClearRequest(receipt->second.request, request),
+                 "TEST-ONLY Clear receipt identity mismatch");
+        response = receipt->second.response;
+        panic_if(!cc::testonly::clearResponseMatches(request, response) ||
+                 !response.b.clearResp.accepted,
+                 "TEST-ONLY Clear receipt response identity mismatch");
+        return true;
+    }
+    // Only an exact still-retained ReadReq can create a new receipt. A late
+    // injection without its original receipt must fail, not use a tombstone
+    // or echo the incoming stamp to fabricate acceptance.
+    const auto live = _homeOrder.stampFor(CoherenceMessageType::ReadReq,
+        request.h.homeLinePa, request.h.srcNode, request.h.srcSocket, request.h.reqId);
+    panic_if(!live.seq || !cc::order::sameStamp(live, request.h.order) ||
+             cc::order::injectionEpoch(live) != cc::order::injectionEpoch(request.h.order),
+             "TEST-ONLY Clear receipt unavailable or ReadReq identity mismatch");
+    return false;
+}
+
+void
+UBCCController::rememberTestOnlyClearReceipt(const CoherenceMessage &request,
+                                           const CoherenceMessage &response)
+{
+    panic_if(!cc::testonly::enabled() ||
+             !cc::testonly::completeQueueClearIdentity(request) ||
+             !cc::testonly::clearResponseMatches(request, response) ||
+             !response.b.clearResp.accepted,
+             "TEST-ONLY Clear receipt cannot record missing or rejected response");
+    const auto key = std::make_tuple(request.h.homeLinePa, request.h.srcNode,
+                                     request.h.srcSocket);
+    const auto old = _testOnlyClearReceipts.find(key);
+    panic_if(old != _testOnlyClearReceipts.end() &&
+             old->second.request.h.reqId == request.h.reqId,
+             "TEST-ONLY Clear receipt must remain immutable");
+    if (old == _testOnlyClearReceipts.end()) _testOnlyClearReceiptFifo.push_back(key);
+    _testOnlyClearReceipts[key] = TestOnlyClearReceipt{request, response};
+    while (_testOnlyClearReceiptFifo.size() > 64) {
+        _testOnlyClearReceipts.erase(_testOnlyClearReceiptFifo.front());
+        _testOnlyClearReceiptFifo.pop_front();
+    }
+}
+
+bool
 UBCCController::processClear(
     uint64_t line_pa, int srcNode,
-    uint64_t epoch, uint64_t reqId)
+    uint64_t epoch, uint64_t reqId, int requesterSocket)
 {
     if (_debugClearTrace) {
         framework::LogInfo("UBCC",
@@ -4208,7 +4504,13 @@ UBCCController::processClear(
         ost->stage == OpStage::WAITING_CLEAR &&
         ost->reqId == reqId &&
         ost->requesterNode == srcNode &&
+        (requesterSocket < 0 || ost->requesterSocket == requesterSocket) &&
         normalizeEpoch(ost->baseEpoch) == epoch;
+
+    if (!exactLiveGrant && _homeOrder.completedTuple(CoherenceMessageType::ReadReq,
+            line_pa, srcNode, requesterSocket, reqId, epoch)) return true;
+    if (ost && requesterSocket >= 0 && ost->requesterSocket != requesterSocket)
+        return false;
 
     // Check tombstone for a duplicate Clear within window W. An exact live
     // grant takes precedence, but retain the hit result for diagnostics.
@@ -4432,6 +4734,8 @@ UBCCController::processClear(
 
     // Retire GRANT_HANDSHAKE to tombstone(W) for duplicate Clear replay
     retireCommittedReadWaiters(*ost);
+    _homeOrder.completeTuple(CoherenceMessageType::ReadReq,
+        line_pa, srcNode, ost->requesterSocket, reqId, epoch);
     recordCompletedReadIdentity(*ost);
     retireToTombstone(*ost, true);
     removeOutstanding(line_pa);
@@ -4704,6 +5008,11 @@ UBCCController::commitIntendedResult(
 void
 UBCCController::retireToTombstone(const OutstandingRequest &ost, bool accepted)
 {
+    // Ordered grants retain duplicate-Clear evidence in HomeOrder until the
+    // requester consumes its terminal watermark. Do not create an additional
+    // TTL-based payload whose expiry could govern correctness or final drain.
+    if (accepted && _homeOrder.stampFor(CoherenceMessageType::ReadReq,
+            ost.linePa, ost.requesterNode, ost.requesterSocket, ost.reqId).seq) return;
     GrantHandshakeTombstone ts;
     ts.linePa = ost.linePa;
     ts.epoch = normalizeEpoch(ost.baseEpoch);
@@ -4785,6 +5094,8 @@ UBCCController::completedReadIdentityContains(
 void
 UBCCController::recordCompletedReadIdentity(const OutstandingRequest &ost)
 {
+    if (_homeOrder.stampFor(CoherenceMessageType::ReadReq,
+            ost.linePa, ost.requesterNode, ost.requesterSocket, ost.reqId).seq) return;
     const CompletedReadKey key{
         ost.linePa, ost.requesterNode, ost.requesterSocket, ost.reqId};
     if (!_completedReadIdentities.insert(key).second)
@@ -5447,8 +5758,7 @@ void
 UBCCController::replayPendingRequesters(uint64_t linePa)
 {
     // HomeMemory grants must wait until recall-derived data is authoritative.
-    // processOuterRequest applies the same gate to new requests; this replay
-    // path bypasses processOuterRequest for the batch shared fast path.
+    // processOuterRequest applies the same gate to new requests.
     if (_h64BloomAllMisses && _h64DsmPending.count(linePa))
         return;
     if (findOutstanding(linePa))
@@ -5463,7 +5773,8 @@ UBCCController::replayPendingRequesters(uint64_t linePa)
 
     // Replay all queued entries one by one, each as a fresh processOuterRequest
     // with rebased epoch against the NEW committed state.
-    while (true) {
+    for (size_t budget=MAX_PENDING_PER_PA; budget; --budget) {
+        if(_atomics.count(linePa) || _atomicLiveness.turn(linePa)) break;
         if (findOutstanding(linePa))
             break;
         auto qit = _pendingRequesters.find(linePa);
@@ -5491,74 +5802,13 @@ UBCCController::replayPendingRequesters(uint64_t linePa)
                pr.writeIntent, pr.reqId, pr.epoch, rebaseEpoch,
                mesiStateName(entry.state));
 
-        // ── C3 Batch RS path: G_S + RS → direct grant without outstanding ──
-        if (_batchRsEnabled &&
-            entry.state == MESIState::G_S &&
-            pr.reqType == UBCC_OuterReqType::GlobalReadShared) {
-
-            framework::LogInfo("UBCC","[UBCC-QUEUE-REPLAY-BATCH] pa=0x{:x} requester={} "
-                   "reqType=RS rebaseEpoch={} committedState={}",
-                   linePa, pr.node, rebaseEpoch, mesiStateName(entry.state));
-
-            // Build a temporary outstanding for commit/tombstone/grant construction
-            OutstandingRequest tempOst;
-            tempOst.linePa = linePa;
-            tempOst.baseEpoch = rebaseEpoch;
-            tempOst.reservedEpoch = allocateReservedEpoch(entry);
-            tempOst.reqId = pr.reqId;
-            tempOst.opType = OpType::GRANT_HANDSHAKE;
-            tempOst.stage = OpStage::WAITING_CLEAR;
-            tempOst.requesterNode = pr.node;
-            tempOst.requesterSocket = pr.socket;
-            tempOst.intendedState = MESIState::G_S;
-            tempOst.intendedSharersMask = entry.sharersMask | (1ULL << pr.node);
-            tempOst.intendedOwnerNode = -1;
-            tempOst.intendedDirty = false;
-            tempOst.reqType = pr.reqType;
-            tempOst.writeIntent = false;
-            tempOst.replayArmed = true;
-
-            tempOst.dataSource = GrantDataSource::HomeMemory;
-
-            // Commit directly (no Clear needed for shared). A live
-            // reservation or callback-side commit must not be crossed.
-            if (!commitIntendedResult(entry, tempOst, "BatchRS")) {
-                auto currentQueue = _pendingRequesters.find(linePa);
-                if (currentQueue != _pendingRequesters.end())
-                    currentQueue->second.push_front(pr);
-                break;
-            }
-            _directory.update(linePa, entry);
-            validateSharersCanonical(linePa);
-            // Batch-RS commits the read immediately, so it must perform the
-            // same completed-identity retirement as the normal Clear path.
-            // Otherwise a delayed duplicate can queue behind another owner,
-            // outlive this tombstone, and resurrect as a second live grant.
-            retireCommittedReadWaiters(tempOst);
-            recordCompletedReadIdentity(tempOst);
-            retireToTombstone(tempOst, true);
-            refreshPinnedBit(linePa);
-
-            // Push-grant to requester
-            if (_outbound) {
-                CoherenceMessage push;
-                buildGrantResponse(tempOst, push);
-                _outbound->sendGrantPush(push);
-                framework::LogInfo("UBCC","[PUSH-GRANT] BATCH-RS home={} pa=0x{:x} "
-                       "requester={} sock={} grantType={}",
-                       _nodeId, linePa, pr.node, pr.socket,
-                       static_cast<int>(grantTypeFromIntended(tempOst.intendedState)));
-            }
-
-            if (findOutstanding(linePa))
-                break;
-            continue;  // skip processOuterRequest, continue to next queued entry
-        }
-        // ── End C3 Batch RS ──
-
+        // Shared grants use the same Clear envelope as unique grants. Even
+        // with Batch-RS enabled, retain a live WAITING_CLEAR obligation until
+        // its requester completes: a tombstone is only duplicate protection
+        // AFTER Clear, never a substitute for an unfinished handshake.
         // Replay as fresh processOuterRequest — it sees the NEW committed state.
         // The outcome depends on the current committed state:
-        //   G_S + RS → direct GRANT_HANDSHAKE (no recall/invalidate)   -- handled above
+        //   G_S + RS → direct GRANT_HANDSHAKE (no recall/invalidate)
         //   G_S + RU → INVALIDATE + GRANT_HANDSHAKE
         //   G_E/G_M + RS/RU → new RECALL + GRANT_HANDSHAKE
         processOuterRequest(linePa, pr.reqType, pr.writeIntent,
@@ -5658,6 +5908,10 @@ UBCCController::fanoutInvalidateTargets(uint64_t linePa, uint64_t targetMask,
 
         CoherenceMessage msg;
         msg.h.type = CoherenceMessageType::InvalidateReq;
+        msg.h.order = _homeOrder.stampFor(CoherenceMessageType::UpgradeReq,
+            linePa, requesterNode, -1, reqId);
+        if (!msg.h.order.seq) msg.h.order = _homeOrder.stampFor(CoherenceMessageType::ReadReq,
+            linePa, requesterNode, -1, reqId);
         msg.h.srcNode = _nodeId;
         msg.h.srcSocket = _socketId;
         msg.h.dstNode = target;
@@ -5796,15 +6050,20 @@ UBCCController::tryPushGrant(OutstandingRequest &ost, const char *reason)
 
     CoherenceMessage push;
     buildGrantResponse(ost, push);
+    const uint64_t line=ost.linePa, request=ost.reqId;
+    const int node=ost.requesterNode, socket=ost.requesterSocket;
     ost.respTick = curTick();
     const bool accepted = _outbound->sendGrantPush(push);
-    ost.replayArmed = !accepted;
+    // Local delivery may synchronously Clear and erase this outstanding.
+    auto *live=findOutstanding(line);
+    if(live && live->reqId==request && live->requesterNode==node && live->requesterSocket==socket)
+        live->replayArmed = !accepted;
     if (_verboseLog || _evidenceEvents || !accepted) {
         framework::LogInfo("UBCC",
             "[PUSH-GRANT-TRY] reason={} home={} pa=0x{:x} requester={} "
             "sock={} reqId={} accepted={}",
-            reason ? reason : "unknown", _nodeId, ost.linePa,
-            ost.requesterNode, ost.requesterSocket, ost.reqId,
+            reason ? reason : "unknown", _nodeId, line,
+            node, socket, request,
             accepted ? 1 : 0);
     }
     return accepted;
@@ -5818,18 +6077,18 @@ UBCCController::retryPendingGrantPushes()
 
     const size_t count = _outstandingReqs.size();
     const size_t start = _grantPushRetryCursor % count;
-    auto it = _outstandingReqs.begin();
-    std::advance(it, start);
+    std::vector<uint64_t> lines;
+    for(const auto &item:_outstandingReqs) lines.push_back(item.first);
     size_t visited = 0;
     size_t attempted = 0;
     while (visited < count && attempted < kGrantPushAttemptsPerWake) {
-        if (it == _outstandingReqs.end())
-            it = _outstandingReqs.begin();
-        OutstandingRequest &ost = it->second;
-        ++it;
+        auto *live=findOutstanding(lines[(start+visited)%count]);
         ++visited;
+        if(!live) continue;
+        OutstandingRequest &ost = *live;
         if (ost.opType != OpType::GRANT_HANDSHAKE ||
-            ost.stage != OpStage::WAITING_CLEAR || !ost.replayArmed) {
+            ost.stage != OpStage::WAITING_CLEAR ||
+            (!ost.replayArmed && ost.respTick && curTick()-ost.respTick<1000000)) {
             continue;
         }
         ++attempted;
@@ -5849,6 +6108,8 @@ UBCCController::buildGrantResponse(const OutstandingRequest &grantOst,
     // Differences: field sources come from grantOst, not an inbound msg.
 
     push.h.type = CoherenceMessageType::ReadResp;
+    push.h.order = _homeOrder.stampFor(CoherenceMessageType::ReadReq,
+        grantOst.linePa, grantOst.requesterNode, grantOst.requesterSocket, grantOst.reqId);
     push.h.srcNode = _nodeId;
     push.h.srcSocket = _socketId;                // v4-dual-socket: home socket plane
     push.h.dstNode = grantOst.requesterNode;
@@ -5859,7 +6120,8 @@ UBCCController::buildGrantResponse(const OutstandingRequest &grantOst,
     push.h.homeSocket = _socketId;               // v4-dual-socket: home socket plane
     push.h.requesterNode = grantOst.requesterNode;
     push.h.homeLinePa = grantOst.linePa;
-    push.h.epoch = grantOst.baseEpoch;
+    push.h.epoch = _homeOrder.readRequestEpoch(grantOst.linePa,grantOst.requesterNode,
+        grantOst.requesterSocket,grantOst.reqId,grantOst.baseEpoch);
     push.h.reqId = grantOst.reqId;
     const bool hasGrantData = grantOst.dataValid;
 
@@ -6022,6 +6284,650 @@ UBCCController::validateSharersCanonical(uint64_t pa) const
     if ((entry.state == MESIState::G_E || entry.state == MESIState::G_M)
         && __builtin_popcountll(entry.sharersMask) != 1)
         panic("[UBInv] PA=0x{:x} G_E/G_M with non-one-hot sharers 0x{:x}", pa, entry.sharersMask);
+}
+
+void
+UBCCController::atomicEvent(const char *phase, const AtomicContext &a)
+{
+    const auto &m = a.request;
+    const auto &d = m.b.atomicReq;
+    framework::LogInfo("UBCC", "[ATOMIC] phase={} tick={} eventSeq={} home={}:{} "
+        "session={} node={} socket={} reqId={} line=0x{:x} offset={} size={} op={} "
+        "compare={} operand={} predecessor={} epoch={} owner={} pendingMask={} "
+        "old={} new={} success={} didWrite={} ownerReleased={} dataVisible={} "
+        "cpu={} context={} contextGeneration={} token={} tokenEpoch={} ticket={} turnGeneration={} stage={} claim={} "
+        "seq_cpu={} generation={} ll_req_id={} token_epoch={} turn_generation={} status={} cancel_pending={} "
+        "reservation_credit={} continuation_credit={}",
+        phase, _host ? _host->hostCurrentTick() : 0, ++_atomicEventSeq,
+        _nodeId, _socketId, d.sessionId, m.h.srcNode, m.h.srcSocket, m.h.reqId,
+        m.h.homeLinePa, d.offset, d.size, unsigned(d.op), d.compare, d.operand,
+        a.predecessor, a.reserved, a.owner, a.pendingMask, a.result.oldValue,
+        (d.offset+d.size<=64 && (d.size==4 || d.size==8)) ? decodeLE(a.data.data()+d.offset, d.size):0, a.result.success,
+        a.result.didWrite, a.ownerReleased, a.dataVisible,d.monitor.cpu,d.monitor.context,d.monitor.generation,
+        a.result.reservationId ? a.result.reservationId:d.reservationId,
+        d.op==AtomicOp::ReserveRead ? a.reserved:d.reservationEpoch,
+        a.admission.ticket,a.result.turnGeneration,unsigned(a.stage),a.claim.valid,
+        d.monitor.cpu,d.monitor.generation,d.op==AtomicOp::ReserveRead ? m.h.reqId : a.claim.token.ll.reqId,
+        d.op==AtomicOp::ReserveRead ? a.reserved:d.reservationEpoch,a.result.turnGeneration,unsigned(a.result.status),
+        a.cancelPending,_atomicReservations.reserved(),_atomicReplay.continuationOccupancy());
+}
+
+void
+UBCCController::respondAtomic(const CoherenceMessage &request,
+                              const UBAtomicRespBody &body)
+{
+    framework::LogInfo("UBCC", "[ATOMIC-STATUS] tick={} home={}:{} session={} node={} socket={} reqId={} status={} active={} replay={}",
+        _host ? _host->hostCurrentTick():0,_nodeId,_socketId,body.sessionId,
+        request.h.srcNode,request.h.srcSocket,request.h.reqId,unsigned(body.status),_atomics.size(),_atomicReplay.occupancy());
+    CoherenceMessage response;
+    response.h = request.h;
+    response.h.type = CoherenceMessageType::AtomicResp;
+    response.h.srcNode = _nodeId; response.h.srcSocket = _socketId;
+    response.h.dstNode = request.h.srcNode;
+    response.h.dstSocket = request.h.srcSocket;
+    response.h.epoch = body.committedEpoch;
+    response.b.atomicResp = body;
+    // Failed transport admission is safe: a retry with K reads the replay entry.
+    if (_outbound) _outbound->sendGrantPush(response);
+}
+
+void
+UBCCController::processAtomicRequest(const CoherenceMessage &m)
+{
+    expireAtomicReservations();
+    _atomicReplay.retire({m.b.atomicReq.sessionId,m.h.srcNode,m.h.srcSocket},
+                          m.b.atomicReq.retireThrough);
+    UBAtomicRespBody result;
+    result.op=m.b.atomicReq.op; result.size=m.b.atomicReq.size;
+    result.sessionId=m.b.atomicReq.sessionId;
+    auto status=_atomicReplay.lookup(m,&result);
+    if (status != AtomicStatus::RetryableBusy) {
+        if(status!=AtomicStatus::Completed) result.status=status;
+        if (status==AtomicStatus::Completed && result.status==AtomicStatus::Completed) {
+            ++_atomicReplays;
+            AtomicContext a; a.request=m; a.result=result;
+            // Replay keeps the original commit's epochs, not the retry hint
+            // or the current directory epoch after subsequent operations.
+            a.predecessor=result.predecessorEpoch;
+            a.reserved=result.committedEpoch;
+            const auto &d=m.b.atomicReq;
+            uint64_t value=result.oldValue;
+            if(result.didWrite) value=d.op==AtomicOp::FetchAdd ? result.oldValue+d.operand:d.operand;
+            if(d.offset+d.size<=64 && (d.size==4 || d.size==8)) encodeLE(a.data.data()+d.offset,d.size,value);
+            a.ownerReleased=a.dataVisible=true;
+            atomicEvent("REPLAY",a);
+        }
+        respondAtomic(m,result); return;
+    }
+    const uint64_t line=m.h.homeLinePa;
+    const bool continuation=_atomicLiveness.continuation(m);
+    const auto *turn=_atomicLiveness.turn(line);
+    const AtomicKey ll=turn ? turn->parent.key:AtomicKey{};
+    const bool reserve=m.b.atomicReq.op==AtomicOp::ReserveRead;
+    if(continuation && _atomics.count(line)) {
+        result.status=AtomicStatus::RetryableBusy; respondAtomic(m,result); return;
+    }
+    if (_atomicLiveness.waiters()>=AtomicLiveness::MaxParents && !continuation) {
+        result.status=AtomicStatus::RetryableBusy; result.retryAfterTicks=68000;
+        respondAtomic(m,result); return;
+    }
+    status=validateAtomicDesc(m.b.atomicReq,line);
+    if (!isDsmAddr(line)) status=AtomicStatus::InvalidArgument;
+    if (status!=AtomicStatus::Completed) {
+        if(!_atomicReplay.reserve(m)) { result.status=AtomicStatus::RetryableBusy; respondAtomic(m,result); return; }
+        result.status=status; _atomicReplay.commit(m,result); _homeOrder.atomicCommitted(m);
+        respondAtomic(m,result); return;
+    }
+    if(!_atomicReplay.reserve(m,continuation ? &ll:nullptr)) {
+        result.status=AtomicStatus::RetryableBusy; respondAtomic(m,result); return;
+    }
+    if(reserve && (!_atomicReservations.acquire(atomicKey(m)) || !_atomicReplay.reserveContinuation(m))) {
+        _atomicReservations.releaseCredit(atomicKey(m)); _atomicReplay.unreserve(m);
+        result.status=AtomicStatus::RetryableBusy; respondAtomic(m,result); return;
+    }
+    if(!continuation && !_atomicLiveness.admit(line,atomicKey(m),m.b.atomicReq.monitor,true,reserve,curTick())) {
+        _atomicReservations.releaseCredit(atomicKey(m)); _atomicReplay.releaseContinuation(atomicKey(m));
+        _atomicReplay.unreserve(m); result.status=AtomicStatus::RetryableBusy; respondAtomic(m,result); return;
+    }
+    if(continuation && !_atomics.count(line)) {
+        AtomicContext a; a.request=m; a.admission=turn->parent;
+        a.ownedTurn=turn->parent.key; a.ownsTurn=true;
+        framework::LogInfo("UBCC", "[ATOMIC-ADMIT] node={} socket={} seq_cpu={} context={} generation={} "
+            "line=0x{:x} session={} ll_req_id={} token={} token_epoch={} turn_generation={} "
+            "continuation={} credit_acquired=1 ticket={} queue_depth={} turn_present=1",
+            m.h.srcNode,m.h.srcSocket,m.b.atomicReq.monitor.cpu,m.b.atomicReq.monitor.context,m.b.atomicReq.monitor.generation,
+            line,m.b.atomicReq.sessionId,turn->parent.key.reqId,m.b.atomicReq.reservationId,m.b.atomicReq.reservationEpoch,
+            turn->generation,continuation,a.admission.ticket,_atomicLiveness.lines.at(line).queue.size());
+        _atomicLiveness.claim(line);
+        _atomics.emplace(line,std::move(a)); atomicEvent("ACCEPT",_atomics.at(line)); advanceAtomic(line); return;
+    }
+    _atomicWaiting[line].push_back(m);
+    AtomicContext a; a.request=m;
+    if(const auto *p=_atomicLiveness.find(line,atomicKey(m))) a.admission=*p;
+    framework::LogInfo("UBCC", "[ATOMIC-ADMIT] node={} socket={} seq_cpu={} context={} generation={} "
+        "line=0x{:x} session={} ll_req_id={} token={} token_epoch={} turn_generation={} "
+        "continuation={} credit_acquired=1 ticket={} queue_depth={} turn_present={}",
+        m.h.srcNode,m.h.srcSocket,m.b.atomicReq.monitor.cpu,m.b.atomicReq.monitor.context,m.b.atomicReq.monitor.generation,
+        line,m.b.atomicReq.sessionId,reserve ? m.h.reqId:0,m.b.atomicReq.reservationId,m.b.atomicReq.reservationEpoch,
+        turn ? turn->generation:0,continuation,a.admission.ticket,_atomicLiveness.lines.at(line).queue.size(),turn!=nullptr);
+    atomicEvent("QUEUED",a); refreshPinnedBit(line); selectAtomic(line);
+}
+
+bool UBCCController::retainFairRequest(uint64_t line,const PendingRequester &p,uint8_t kind)
+{
+    const AtomicKey key{{0,uint16_t(p.node),uint16_t(p.socket)},p.reqId};
+    if(!_atomicLiveness.admit(line,key,{},false,false,curTick(),kind)) return false;
+    _fairRequests[line].emplace(std::make_pair(key,kind),p);
+    refreshPinnedBit(line);
+    return true;
+}
+
+void UBCCController::serviceFairRequests(uint64_t line)
+{
+    if(!_fairReplayActive.insert(line).second) return;
+    struct Guard { std::set<uint64_t> &s; uint64_t l; ~Guard(){s.erase(l);} } guard{_fairReplayActive,line};
+    if(_atomics.count(line) || _atomicLiveness.turn(line) || _atomicRevokes.count(line)) return;
+    auto requests=_fairRequests.find(line);
+    if(requests==_fairRequests.end()) return;
+    // Snapshot identity, never retain iterators across synchronous callbacks.
+    std::vector<std::pair<AtomicKey,uint8_t>> keys;
+    for(const auto &r:requests->second) keys.push_back(r.first);
+    for(const auto &key:keys) {
+        auto owner=_fairRequests.find(line);
+        if(owner==_fairRequests.end() || !owner->second.count(key)) continue;
+        const auto p=owner->second.at(key);
+        if(!_atomicLiveness.find(line,key.first,key.second)) {
+            owner->second.erase(key); continue; // wire retry already transferred ownership
+        }
+        if(!_atomicLiveness.eligible(line,key.first,key.second) || findOutstanding(line)) continue;
+        bool terminal=false;
+        if(key.second==1) {
+            const auto grant=processOuterRequest(line,p.reqType,p.writeIntent,p.node,p.socket,
+                p.epoch,p.reqId,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,&p.upgradeRequest);
+            auto *o=findOutstanding(line);
+            if(o && o->reqId==p.reqId && o->requesterNode==p.node && o->requesterSocket==p.socket) {
+                terminal=true; // outstanding now owns completion, including failed push
+                if(o->opType==OpType::GRANT_HANDSHAKE) tryPushGrant(*o,"fair-replay");
+            } else if(grant==UBCC_OuterGrantType::SplitRequired) {
+                auto response=p.upgradeRequest;
+                response.h.type=CoherenceMessageType::ReadResp;
+                response.h.srcNode=_nodeId; response.h.srcSocket=_socketId;
+                response.h.dstNode=p.node; response.h.dstSocket=p.socket;
+                response.h.flags=0; response.b.readResp=UBReadRespBody{};
+                response.b.readResp.recoveryVersion=cc::ru::WireVersion;
+                response.b.readResp.status=rememberSplitRead(p.upgradeRequest) ?
+                    cc::ru::ReadStatus::SplitRequired:cc::ru::ReadStatus::RetryLater;
+                terminal=_outbound && _outbound->sendGrantPush(response);
+            }
+        } else {
+            bool notSharer=false,deferred=false;
+            const bool accepted=processOuterUpgradeReq(line,p.node,p.epoch,p.reqId,
+                p.upgradeDesiredPerm,p.upgradeCause,&notSharer,&deferred,p.socket,&p.upgradeRequest);
+            if(accepted || notSharer) {
+                auto response=p.upgradeRequest;
+                response.h.type=CoherenceMessageType::UpgradeResp;
+                response.h.srcNode=_nodeId; response.h.srcSocket=_socketId;
+                response.h.dstNode=p.node; response.h.dstSocket=p.socket;
+                response.h.flags=accepted ? CFLAG_ACCEPTED:CFLAG_BUSY;
+                response.b.upgradeResp.upgradeTargetMask=accepted ? getUpgradePendingTargetMask(line):0;
+                response.b.upgradeResp.committedEpoch=getEpochForLine(line);
+                response.b.upgradeResp.grantEpoch=accepted ? upgradeGrantEpoch(line):0;
+                if(notSharer) finishOuterUpgradeReject(p.upgradeRequest,response);
+                terminal=_outbound && _outbound->sendUpgradeResp(response);
+            }
+        }
+        if(terminal) {
+            _atomicLiveness.eraseQueued(line,key.first,key.second);
+            auto current=_fairRequests.find(line);
+            if(current!=_fairRequests.end()) current->second.erase(key);
+        }
+        break; // at most one admission per line per dispatch
+    }
+    auto current=_fairRequests.find(line);
+    if(current!=_fairRequests.end() && current->second.empty()) _fairRequests.erase(current);
+}
+
+void UBCCController::selectAtomic(uint64_t line)
+{
+    serviceFairRequests(line);
+    if(_atomics.count(line) || _atomicRevokes.count(line)) return;
+    auto q=_atomicWaiting.find(line); if(q==_atomicWaiting.end()) return;
+    for(auto i=q->second.begin();i!=q->second.end();++i) {
+        if(!_atomicLiveness.eligible(line,atomicKey(*i))) continue;
+        AtomicContext a; a.request=*i; a.admission=_atomicLiveness.begin(line,curTick());
+        a.cancelPending=_atomicCancelled.count(atomicKey(*i));
+        q->second.erase(i); if(q->second.empty()) _atomicWaiting.erase(q);
+        _atomics.emplace(line,std::move(a)); refreshPinnedBit(line);
+        atomicEvent("ACCEPT",_atomics.at(line)); advanceAtomic(line); return;
+    }
+}
+
+void UBCCController::processReservationRelease(const CoherenceMessage &m)
+{
+    expireAtomicReservations();
+    const auto &r=m.b.reservationRelease;
+    const AtomicKey ll{{r.sessionId,m.h.srcNode,m.h.srcSocket},r.llReqId};
+    auto *turn=_atomicLiveness.turn(m.h.homeLinePa);
+    const bool match=turn && turn->parent.key==ll && turn->parent.monitor==r.monitor &&
+        (!r.turnGeneration || r.turnGeneration==turn->generation);
+    const bool llMatch=turn && turn->parent.key==ll;
+    const bool monitorMatch=turn && turn->parent.monitor==r.monitor;
+    const bool tokenMatch=turn && turn->token.id==r.token && turn->token.epoch==r.tokenEpoch;
+    const bool claimed=turn && turn->claimed;
+    auto before=_atomics.find(m.h.homeLinePa);
+    const bool cancelBefore=_atomicCancelled.count(ll) || (before!=_atomics.end() && before->second.cancelPending);
+    if(match && !turn->claimed) {
+        const auto token=_atomicReservations.cancel(ll,r.monitor,r.token,r.tokenEpoch);
+        if(token.id) {
+            ++_revokeOwner; sendReservationRevoke(token,"owner");
+            _atomicLiveness.release(m.h.homeLinePa,ll); _atomicReplay.releaseContinuation(ll);
+        }
+    }
+    auto a=_atomics.find(m.h.homeLinePa);
+    if(a!=_atomics.end() && atomicKey(a->second.request)==ll && a->second.request.b.atomicReq.monitor==r.monitor)
+        a->second.cancelPending=true;
+    // In-flight LL cancellation is remembered until its terminal result retires.
+    if(!r.token && !_atomicReplay.retired(ll)) {
+        // No acknowledgement until the cancellation itself has an owner.
+        if(!_atomicCancelled.count(ll) && _atomicCancelled.size()>=AtomicLiveness::MaxParents) return;
+        _atomicCancelled.insert(ll);
+    }
+    framework::LogInfo("UBCC", "[ATOMIC-RELEASE] node={} socket={} seq_cpu={} context={} generation={} line=0x{:x} "
+        "session={} ll_req_id={} token={} token_epoch={} turn_generation={} release_reason={} ll_match={} "
+        "monitor_match={} token_match={} claimed={} cancel_pending_before={} cancel_pending_after={}",
+        m.h.srcNode,m.h.srcSocket,r.monitor.cpu,r.monitor.context,r.monitor.generation,m.h.homeLinePa,r.sessionId,
+        r.llReqId,r.token,r.tokenEpoch,r.turnGeneration,unsigned(r.reason),llMatch,monitorMatch,tokenMatch,claimed,
+        cancelBefore,_atomicCancelled.count(ll) || (a!=_atomics.end() && a->second.cancelPending));
+    CoherenceMessage out=m; out.h.type=CoherenceMessageType::ReservationReleaseResp;
+    out.h.srcNode=_nodeId; out.h.srcSocket=_socketId;
+    out.h.dstNode=m.h.srcNode; out.h.dstSocket=m.h.srcSocket;
+    if(_outbound) _outbound->sendGrantPush(out);
+    selectAtomic(m.h.homeLinePa);
+}
+
+bool
+UBCCController::processAtomicAck(const CoherenceMessage &m)
+{
+    const bool ok=_atomicReplay.retire(
+        {m.b.atomicAck.sessionId,m.h.srcNode,m.h.srcSocket},m.b.atomicAck.retireThrough);
+    if(ok) {
+        for(auto i=_atomicCancelled.begin();i!=_atomicCancelled.end();) {
+            if(_atomicReplay.retired(*i)) i=_atomicCancelled.erase(i);
+            else ++i;
+        }
+    }
+    if (ok) _homeOrder.atomicAck(m);
+    framework::LogInfo("UBCC", "[ATOMIC-ACK] phase={} tick={} home={}:{} session={} "
+        "node={} socket={} reqId={} retireThrough={} valid={}",
+        "RESULT_ACK", _host ? _host->hostCurrentTick() : 0, _nodeId, _socketId,
+        m.b.atomicAck.sessionId,m.h.srcNode,m.h.srcSocket,m.h.reqId,
+        m.b.atomicAck.retireThrough,ok);
+    framework::LogInfo("UBCC", "[ATOMIC-ACK] phase=RETIRE home={}:{} session={} node={} socket={} retireThrough={} valid={} replay={}",
+        _nodeId,_socketId,m.b.atomicAck.sessionId,m.h.srcNode,m.h.srcSocket,m.b.atomicAck.retireThrough,ok,_atomicReplay.occupancy());
+    return ok;
+}
+
+void
+UBCCController::revokeAtomicReservations(uint64_t line)
+{
+    for(const auto &t:_atomicReservations.revoke(line)) {
+        ++_revokePermission;
+        _atomicLiveness.release(line,t.ll); _atomicReplay.releaseContinuation(t.ll);
+        sendReservationRevoke(t,"permission");
+    }
+}
+
+void UBCCController::expireAtomicReservations()
+{
+    if(!_host) return;
+    for(const auto &t:_atomicReservations.expire(_host->hostCurrentTick())) {
+        // Unconsumed leases can expire. A validated in-flight claim has already
+        // transferred ownership to AtomicContext and is absent from this map.
+        _atomicLiveness.release(t.line,t.ll,true);
+        _atomicReplay.releaseContinuation(t.ll);
+        ++_revokeExpiry;
+        sendReservationRevoke(t,"expiry");
+    }
+}
+
+void UBCCController::sendReservationRevoke(const ReservationToken &t,const char *reason)
+{
+        const uint64_t line=t.line;
+        CoherenceMessage child;
+        child.h.type=CoherenceMessageType::InvalidateReq;
+        child.h.srcNode=_nodeId; child.h.srcSocket=_socketId;
+        child.h.homeNode=_nodeId; child.h.homeSocket=_socketId;
+        child.h.dstNode=child.h.targetNode=t.holder.node;
+        child.h.dstSocket=t.holder.socket;
+        child.h.homeLinePa=line;
+        child.h.localLinePa=_addrMap.buildDsmPA(t.holder.node,_nodeId,
+            _addrMap.dsmOffset(line),_socketId);
+        child.h.reqId=_atomicChildId++; child.h.epoch=t.epoch;
+        // Released denotes a token-only revoke: no cache copy was installed by LL.
+        child.h.flags=CFLAG_ATOMIC_CHILD|CFLAG_LINE_RELEASED;
+        child.b.invalidateReq.parentAtomicReqId=t.id;
+        child.b.invalidateReq.parentSessionId=t.holder.session;
+        child.b.invalidateReq.predecessorEpoch=t.epoch;
+        child.b.invalidateReq.monitorCpu=t.monitor.cpu;
+        child.b.invalidateReq.monitorContext=t.monitor.context;
+        child.b.invalidateReq.monitorGeneration=t.monitor.generation;
+        child.h.readyTick=0;
+        _atomicRevokes[line].emplace(child.h.reqId,child);
+        if (_outbound && _outbound->sendInvalidateReq(child))
+            _atomicRevokes[line].at(child.h.reqId).h.readyTick=(_host ? _host->hostCurrentTick():0)+1000000;
+        framework::LogInfo("UBCC", "[ATOMIC-REVOKE] phase=RESERVATION_REVOKE "
+            "tick={} home={}:{} line=0x{:x} node={} socket={} token={} epoch={} child={} reason={} cpu={} context={} generation={} turnGeneration={}",
+            _host ? _host->hostCurrentTick() : 0,_nodeId,_socketId,line,t.holder.node,t.holder.socket,t.id,t.epoch,child.h.reqId,
+            reason,t.monitor.cpu,t.monitor.context,t.monitor.generation,t.turnGeneration);
+}
+
+void
+UBCCController::advanceAtomic(uint64_t line)
+{
+    auto it=_atomics.find(line);
+    if(it==_atomics.end() || !_host || !_outbound) return;
+    auto &a=it->second;
+    if(a.frozen || a.ioPending) return;
+    const auto now=_host->hostCurrentTick();
+    for(auto &item:a.children) {
+        const int node=item.first;
+        auto &child=item.second;
+        const bool pending=child.h.type==CoherenceMessageType::RecallReq
+            ? !a.ownerReleased : bool(a.pendingMask & (1ULL<<node));
+        if(pending && now>=child.h.readyTick) {
+            const bool sent=child.h.type==CoherenceMessageType::RecallReq
+                ? _outbound->sendRecallReq(child) : _outbound->sendInvalidateReq(child);
+            if(sent) child.h.readyTick=now+1000000;
+        }
+    }
+    if(a.stage==AtomicStage::WaitPrior) {
+        // Prior Clear/Done and publication callbacks remain enabled while parked.
+        if(findOutstanding(line) || _writeReservations.count(line) ||
+            _h64DsmPending.count(line)) return;
+        PendingRequester p; p.opKind=ResidentOpKind::Atomic;
+        p.node=a.request.h.srcNode; p.socket=a.request.h.srcSocket;
+        p.reqId=a.request.h.reqId; p.atomicRequest=a.request;
+        DirEntry e;
+        if(ensureResidentForAccess(line,p,e)!=ResidentAccessResult::Ready) return;
+        a.predecessor=normalizeEpoch(e.epoch);
+        a.reserved=normalizeEpoch(e.epoch+1);
+        a.owner=DirEntry::ownerFromSharers(e);
+        framework::LogInfo("UBCC", "[ATOMIC-INITIAL] home={}:{} session={} node={} socket={} reqId={} state={} mask={} epoch={} line=0x{:x}",
+            _nodeId,_socketId,a.request.b.atomicReq.sessionId,a.request.h.srcNode,a.request.h.srcSocket,
+            a.request.h.reqId,mesiStateName(e.state),e.sharersMask,e.epoch,line);
+        a.ownerReleased=a.owner<0;
+        a.pendingMask=e.sharersMask;
+        if(a.owner>=0) a.pendingMask &= ~(1ULL<<a.owner);
+        if(a.request.b.atomicReq.op==AtomicOp::StoreConditional) {
+            const auto &d=a.request.b.atomicReq;
+            a.claim=_atomicReservations.consume(line,atomicKey(a.request).stream,
+                                                d.reservationId,d.reservationEpoch,d.monitor,now);
+        }
+        a.stage=AtomicStage::Invalidating;
+        atomicEvent("SNAPSHOT",a);
+        refreshPinnedBit(line);
+    }
+    if(a.stage==AtomicStage::Invalidating) {
+        if(_atomicRevokes.count(line)) return;
+        for(int node=0; node<64; ++node) {
+            if(!(a.pendingMask & (1ULL<<node)) || a.children.count(node)) continue;
+            CoherenceMessage child;
+            child.h.type=CoherenceMessageType::InvalidateReq;
+            child.h.order=a.request.h.order;
+            child.h.srcNode=child.h.homeNode=_nodeId;
+            child.h.srcSocket=child.h.homeSocket=_socketId;
+            child.h.dstNode=child.h.targetNode=node; child.h.dstSocket=_socketId;
+            child.h.homeLinePa=line;
+            child.h.localLinePa=_addrMap.buildDsmPA(node,_nodeId,_addrMap.dsmOffset(line),_socketId);
+            child.h.reqId=_atomicChildId++; child.h.epoch=a.predecessor;
+            child.h.flags=CFLAG_ATOMIC_CHILD;
+            child.b.invalidateReq.parentAtomicReqId=a.request.h.reqId;
+            child.b.invalidateReq.parentSessionId=a.request.b.atomicReq.sessionId;
+            child.b.invalidateReq.predecessorEpoch=a.predecessor;
+            if(_outbound->sendInvalidateReq(child)) {
+                child.h.readyTick=now+1000000;
+                a.children.emplace(node,child); atomicEvent("INV_SEND",a);
+            }
+        }
+        if(a.pendingMask) return;
+        a.stage=AtomicStage::AcquireLatest;
+    }
+    if(a.stage==AtomicStage::AcquireLatest && !a.dataReady) {
+        if(a.owner>=0 && !a.ownerReleased) {
+            if(!a.children.count(a.owner)) {
+                CoherenceMessage child;
+                child.h.type=CoherenceMessageType::RecallReq;
+                child.h.order=a.request.h.order;
+                child.h.srcNode=child.h.homeNode=_nodeId;
+                child.h.srcSocket=child.h.homeSocket=_socketId;
+                child.h.dstNode=child.h.targetNode=a.owner; child.h.dstSocket=_socketId;
+                child.h.homeLinePa=line;
+                child.h.localLinePa=_addrMap.buildDsmPA(a.owner,_nodeId,_addrMap.dsmOffset(line),_socketId);
+                child.h.reqId=_atomicChildId++; child.h.epoch=a.predecessor;
+                child.h.flags=CFLAG_ATOMIC_CHILD|CFLAG_HAS_DATA;
+                child.b.recallReq.parentAtomicReqId=a.request.h.reqId;
+                child.b.recallReq.parentSessionId=a.request.b.atomicReq.sessionId;
+                child.b.recallReq.predecessorEpoch=a.predecessor;
+                if(_outbound->sendRecallReq(child)) {
+                    child.h.readyTick=now+1000000;
+                    a.children.emplace(a.owner,child); atomicEvent("OWNER_RECALL",a);
+                }
+            }
+            return;
+        }
+        a.ioPending=true;
+        _host->readDsmDataAsync(line,[this,line](DsmDataStatus status,const uint8_t *data) {
+            auto i=_atomics.find(line); if(i==_atomics.end()) return;
+            auto &a=i->second; a.ioPending=false;
+            if(status==DsmDataStatus::RetryableBusy) return;
+            if(status!=DsmDataStatus::NotWritten && (status!=DsmDataStatus::Ok || !data)) {
+                a.frozen=true; atomicEvent("UNAVAILABLE",a); return;
+            }
+            if(data) std::memcpy(a.data.data(),data,64); else a.data.fill(0);
+            a.dataReady=true; a.executeAfter=_host->hostCurrentTick()+1000;
+            atomicEvent("DATA_READY",a);
+        });
+        return;
+    }
+    if(a.stage==AtomicStage::AcquireLatest) {
+        if(!a.dataReady || !a.ownerReleased || a.pendingMask ||
+            _writeReservations.count(line) || _host->hostCurrentTick()<a.executeAfter) return;
+        if(!a.evaluated) {
+            a.result=evaluateAtomic(a.request.b.atomicReq,a.data.data(),a.claim.valid);
+            a.result.predecessorEpoch=a.predecessor;
+            a.result.committedEpoch=a.reserved;
+            a.evaluated=true; atomicEvent("EVALUATE",a);
+        }
+        if(a.result.didWrite) {
+            for(const auto &t:_atomicReservations.revoke(line)) {
+                ++_revokeWrite; sendReservationRevoke(t,"write");
+                _atomicLiveness.release(line,t.ll); _atomicReplay.releaseContinuation(t.ll);
+            }
+        }
+        a.stage=AtomicStage::RevokeWrite;
+    }
+    if(a.stage==AtomicStage::RevokeWrite) {
+        if(_atomicRevokes.count(line)) return;
+        a.stage=AtomicStage::Publish;
+    }
+    if(a.stage==AtomicStage::Publish) {
+        const char *tc=std::getenv("E2E_TC");
+        if(tc && std::string(tc)=="248" && _atomicPublishBusyInjected.insert(atomicKey(a.request)).second) {
+            atomicEvent("PUBLISH_RETRY",a);
+            return; // one rejected publication admission, evaluated buffer retained
+        }
+        // CAS failure also publishes the latest recalled full line. Busy retries
+        // retain this exact buffer, never re-enter evaluateAtomic.
+        a.ioPending=true;
+        _host->writeDsmDataAsyncStatus(line,a.data.data(),[this,line](DsmDataStatus status) {
+            auto i=_atomics.find(line); if(i==_atomics.end()) return;
+            auto &a=i->second; a.ioPending=false;
+            if(status==DsmDataStatus::RetryableBusy) return;
+            if(status!=DsmDataStatus::Ok) { a.frozen=true; atomicEvent("UNAVAILABLE",a); return; }
+            a.dataVisible=true; a.stage=AtomicStage::Commit;
+            atomicEvent("PUBLISH_DONE",a);
+        });
+        return;
+    }
+    if(a.stage==AtomicStage::Commit) commitAtomic(line);
+}
+
+bool
+UBCCController::processAtomicChild(const CoherenceMessage &m)
+{
+    auto revokes=_atomicRevokes.find(m.h.homeLinePa);
+    if(revokes!=_atomicRevokes.end()) {
+        auto child=revokes->second.find(m.h.reqId);
+        if(child!=revokes->second.end() && m.h.type==CoherenceMessageType::InvalidateAck &&
+           child->second.h.dstNode==m.h.srcNode && child->second.h.dstSocket==m.h.srcSocket &&
+           child->second.h.epoch==m.h.epoch && (m.h.flags&CFLAG_ATOMIC_CHILD) &&
+           m.b.invalidateReq.parentAtomicReqId==child->second.b.invalidateReq.parentAtomicReqId &&
+           m.b.invalidateReq.parentSessionId==child->second.b.invalidateReq.parentSessionId) {
+            framework::LogInfo("UBCC", "[ATOMIC-REVOKE] phase=REVOKE_ACK home={}:{} tick={} line=0x{:x} node={} socket={} child={} token={} epoch={}",
+                _nodeId,_socketId,_host ? _host->hostCurrentTick():0,m.h.homeLinePa,m.h.srcNode,m.h.srcSocket,
+                m.h.reqId,m.b.invalidateReq.parentAtomicReqId,m.h.epoch);
+            revokes->second.erase(child);
+            if(revokes->second.empty()) _atomicRevokes.erase(revokes);
+            return true;
+        }
+    }
+    auto i=_atomics.find(m.h.homeLinePa);
+    if(i==_atomics.end()) return false;
+    auto &a=i->second;
+    auto c=a.children.find(m.h.srcNode);
+    if(c==a.children.end() || c->second.h.reqId!=m.h.reqId ||
+        normalizeEpoch(m.h.epoch)!=a.predecessor) return false;
+    if(m.h.type==CoherenceMessageType::InvalidateAck) {
+        a.pendingMask &= ~(1ULL<<m.h.srcNode);
+        atomicEvent("INV_ACK",a);
+    } else if(m.h.type==CoherenceMessageType::RecallResp) {
+        if(!(m.h.flags&CFLAG_ACCEPTED) || !(m.h.flags&CFLAG_LINE_RELEASED)) return true;
+        a.ownerReleased=true;
+        if(m.h.flags&CFLAG_HAS_DATA) {
+            std::memcpy(a.data.data(),m.b.recallResp.data,64); a.dataReady=true;
+            a.executeAfter=_host->hostCurrentTick()+1000;
+            atomicEvent("DATA_READY",a);
+        } // clean + released explicitly permits the backing fallback
+    } else return false;
+    return true;
+}
+
+void
+UBCCController::commitAtomic(uint64_t line)
+{
+    auto &a=_atomics.at(line);
+    DirEntry e;
+    if(!a.dataVisible || !a.ownerReleased || a.pendingMask ||
+        !_directory.lookup(line,e) || normalizeEpoch(e.epoch)!=a.predecessor) {
+        a.frozen=true; atomicEvent("UNAVAILABLE",a); return;
+    }
+    e.state=MESIState::G_I; e.sharersMask=0; e.epoch=a.reserved; e.residentDirty=true;
+    if(a.request.b.atomicReq.op==AtomicOp::ReserveRead) {
+        ++_llCommits;
+        if(a.cancelPending) {
+            _atomicReservations.releaseCredit(atomicKey(a.request));
+            _atomicReplay.releaseContinuation(atomicKey(a.request));
+            a.result.status=AtomicStatus::Cancelled;
+        } else {
+            auto t=_atomicReservations.reserve(line,atomicKey(a.request).stream,a.reserved,
+                _host->hostCurrentTick(),a.request.b.atomicReq.monitor,atomicKey(a.request));
+            if(!t.id) { a.frozen=true; atomicEvent("UNAVAILABLE",a); return; }
+            a.result.reservationId=t.id;
+            a.result.turnGeneration=_atomicLiveness.protect(line,a.admission,t,_host->hostCurrentTick());
+            _atomicReservations.setGeneration(t.id,a.result.turnGeneration);
+        }
+    } else if(a.request.b.atomicReq.op==AtomicOp::StoreConditional) {
+        ++_scAttempts; _scSuccess+=a.result.success;
+        if(a.ownsTurn) {
+            // A continuation may have waited past its lease before consume().
+            // Failed validation forbids the write, not release of its own turn.
+            // Do not infer ownership from the request's untrusted token fields.
+            _atomicReservations.cancel(a.ownedTurn,a.request.b.atomicReq.monitor,
+                a.request.b.atomicReq.reservationId,a.request.b.atomicReq.reservationEpoch);
+            _atomicLiveness.release(line,a.ownedTurn);
+            _atomicReplay.releaseContinuation(a.ownedTurn);
+        }
+    }
+    a.result.requestId=a.request.h.reqId;
+    _writeCommits+=a.result.didWrite;
+    _atomicLiveness.returned(a.request,a.result.success);
+    _directory.update(line,e);
+    _atomicReplay.commit(a.request,a.result);
+    _homeOrder.atomicCommitted(a.request);
+    atomicEvent("COMMIT",a);
+    respondAtomic(a.request,a.result); atomicEvent("RESP",a);
+    _atomicPublishBusyInjected.erase(atomicKey(a.request));
+    _atomics.erase(line);
+    selectAtomic(line);
+    refreshPinnedBit(line);
+    if(!_atomics.count(line)) {
+        replayPendingRequesters(line); replayResidentWaiters(line);
+    }
+}
+
+bool UBCCController::processOuterFence(const CoherenceMessage &request)
+{
+    const bool accepted = _homeOrder.processFence(request,
+        _host ? _host->hostCurrentTick() : 0);
+    framework::LogInfo("UBCC", "[HOME-FENCE] phase={} home={}:{} node={} socket={} "
+        "session={} cpu={} context={} generation={} fence={} cut={} acceptedCount={} {}",
+        accepted ? "ACCEPT" : "BACKPRESSURE", _nodeId, _socketId,
+        request.h.srcNode, request.h.srcSocket, request.b.outerFenceReq.fence.stream.session,
+        request.b.outerFenceReq.fence.stream.cpu, request.b.outerFenceReq.fence.stream.context,
+        request.b.outerFenceReq.fence.stream.generation, request.b.outerFenceReq.fence.id,
+        request.b.outerFenceReq.fence.cut, request.b.outerFenceReq.acceptedCount,
+        outerOrderResponsibilities());
+    return accepted;
+}
+
+void UBCCController::pumpOuterFences()
+{
+    _homeOrder.pump(_nodeId, _socketId, [this](const CoherenceMessage &response) {
+        const bool sent = _outbound && _outbound->sendGrantPush(response);
+        if (sent) framework::LogInfo("UBCC", "[HOME-FENCE] phase=RESP home={}:{} "
+            "node={} socket={} fence={} cut={}", _nodeId, _socketId,
+            response.h.dstNode, response.h.dstSocket,
+            response.b.outerFenceResp.fence.id, response.b.outerFenceResp.fence.cut);
+        return sent;
+    });
+}
+
+std::string UBCCController::outerOrderResponsibilities() const
+{
+    return _homeOrder.describe(_host ? _host->hostCurrentTick() : 0);
+}
+
+std::string UBCCController::responsibilitySnapshot(bool final) const
+{
+    size_t pending = 0, resident = 0, clear = 0, permission = 0, tombstones = 0, revokes = 0;
+    for (const auto &q : _pendingRequesters) pending += q.second.size();
+    for (const auto &q : _residentWaiters) resident += q.second.size();
+    for (const auto &q : _tombstones) tombstones += q.second.size();
+    for (const auto &q : _atomicRevokes) revokes += q.second.size();
+    for (const auto &o : _outstandingReqs) {
+        clear += o.second.stage == OpStage::WAITING_CLEAR;
+        permission += o.second.opType == OpType::UPGRADE_PENDING;
+    }
+    std::ostringstream out;
+    out << "[HOME-STATE] controller=ubcc home=" << _nodeId << ':' << _socketId
+        << " node=" << _nodeId << " socket=" << _socketId << " final=" << final
+        << " tick=" << (_host ? _host->hostCurrentTick() : 0)
+        << " outstanding=" << _outstandingReqs.size() << " pending_requesters=" << pending
+        << " resident_waiters=" << resident << " tombstones=" << tombstones
+        << " waiting_clear=" << clear << " waiting_upgrade=" << permission
+        << " write_reservations=" << _writeReservations.size()
+        << " persistence_waiters=" << _h64PersistenceWaitersTotal
+        << " atomic_active=" << _atomics.size() << " atomic_waiters=" << _atomicLiveness.waiters()
+        << " atomic_revokes_pending=" << revokes << " atomic_replay_inflight=" << _atomicReplay.inflight()
+        << " atomic_replay_done=" << _atomicReplay.occupancy() - _atomicReplay.inflight()
+        << " atomic_tokens=" << _atomicReservations.occupancy()
+        << " atomic_turns=" << _atomicLiveness.turns()
+        << " atomic_continuation_credits=" << _atomicReplay.continuationOccupancy()
+        << " pending_clear=" << clear << " pending_install=0"
+        << " pending_publication=" << _writeReservations.size() + _h64DsmPending.size()
+        << " pending_fences=" << outerOrderSnapshot().fences + outerOrderSnapshot().terminal
+        << ' ' << outerOrderResponsibilities();
+    return out.str();
 }
 
 } // namespace glob

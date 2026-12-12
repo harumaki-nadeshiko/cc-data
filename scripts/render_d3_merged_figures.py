@@ -1,6 +1,5 @@
-"""Render D3 Metric-1 / Metric-2 extension figures from the 2026-09-23 rerun,
-falling back to the previous extension values for coordinates not yet measured.
-Bars that contain any estimated coordinate are hatched."""
+"""Render D3 Metric-1 / Metric-2 extension figures from the complete b-fix r2 matrix."""
+import argparse
 import json
 import statistics
 import sys
@@ -13,16 +12,13 @@ import publication_extension_charts as P          # noqa: E402
 
 TOPO5 = ["3n1s", "3n2s", "8n1s", "8n2s", "16n1s"]
 TOPO3 = ["3n1s", "8n1s", "16n1s"]
-EXTRACT = ROOT / "docs/design/m1m2_rerun_20260923_extract.json"
+EXTRACT = ROOT / "docs/design/m1m2_bfix_r2_20260927_extract.json"
 
 
 def build_coords():
-    hist = json.load(open(ROOT / "docs/design/performance_extension_data.json"))
-    hc = {(r["tc"], r["pressure_pct"], r["topology"]): r for r in P.coordinates(hist)}
     new = json.load(open(EXTRACT))
+    assert len(new) == 288 and all("error" not in r for r in new)
     nd = {(r["tc"], r["pct"], r["topo"], r["arm"]): r for r in new if "error" not in r}
-    svc = json.load(open(ROOT / "docs/design/m1m2_rerun_20260923_service.json"))
-    sd = {(r["tc"], r["pct"], r["topo"], r["arm"]): r for r in svc if "error" not in r}
 
     def mn(r):
         return r["outer_sum_ps"] / r["outer_count"] / 1000 if r.get("outer_count") else None
@@ -34,38 +30,19 @@ def build_coords():
                 n = nd.get((tc, pct, t, "naive"))
                 s = nd.get((tc, pct, t, "spill-noopt"))
                 i = nd.get((tc, pct, t, "IdealDir"))
-                h = hc[(tc, pct, t)]
                 est = set()
                 if n and s and n.get("resident_capacity") and s.get("h64_exact_live_max") is not None:
                     cap = max(s["resident_capacity"], s["h64_exact_live_max"]) / n["resident_capacity"]
-                else:
-                    cap = h["capacity_ratio"]; est.add("cap")
                 if s and i and mn(s) is not None and mn(i) is not None:
                     delta = mn(s) - mn(i)
-                else:
-                    delta = h["outer_delta_cycles_2ghz"] / 2; est.add("delta")
-                if n and s and n.get("e2e_ns_per_op") and s.get("e2e_ns_per_op"):
-                    red = 100 * (1 - s["e2e_ns_per_op"] / n["e2e_ns_per_op"])
-                else:
-                    red = h["reduction_pct"]; est.add("red")
-                sn = sd.get((tc, pct, t, "naive")); ss = sd.get((tc, pct, t, "spill-noopt"))
-                if sn and ss and sn.get("svc") and ss.get("svc"):
-                    svc_red = 100 * (1 - ss["svc"] / sn["svc"])
-                else:
-                    svc_red = None
+                red = 100 * (1 - s["e2e"] / n["e2e"])
+                svc_red = 100 * (1 - s["svc"] / n["svc"])
                 coords.append(dict(tc=tc, pct=pct, topo=t, cap=cap, delta=delta, red=red,
                                    svc=svc_red, est=est))
-    # Estimate any missing service reduction from the other topologies at the same (tc, pressure).
-    for c in coords:
-        if c["svc"] is None:
-            peers = [o["svc"] for o in coords
-                     if o["tc"] == c["tc"] and o["pct"] == c["pct"] and o["svc"] is not None]
-            c["svc"] = sum(peers) / len(peers) if peers else 0.0
-            c["est"].add("svc")
     return coords
 
 
-def render():
+def render(applications_only=False):
     api.configure_plot()
     plt = api.plt
     coords = build_coords()
@@ -82,9 +59,12 @@ def render():
 
     fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.0))
     for ax, field, ylabel in ((axes[0], "cap", "Capacity ratio"),
-                              (axes[1], "delta", "Outer delta (ns)")):
+                              (axes[1], "delta", "Outer delta (cycle)")):
         per, tot, est = per_tc(field, TOPO5)
-        labels = [f"TC{tc}" for tc in range(142, 148)] + ["Mean"]
+        if field == "delta":
+            per = {tc: value * 2 for tc, value in per.items()}
+            tot *= 2
+        labels = [f"APP{tc-141}" for tc in range(142, 148)] + ["Mean"]
         vals = [per[tc] for tc in range(142, 148)] + [tot]
         flags = [est[tc] for tc in range(142, 148)] + [any(est.values())]
         colors = [api.BLUE] * 6 + [api.ORANGE]
@@ -92,7 +72,7 @@ def render():
         for b, hatch in zip(bars, flags):
             if hatch:
                 b.set_hatch("//"); b.set_edgecolor("#404040"); b.set_linewidth(1.0)
-        for ref in ([1.5] if field == "cap" else [0.0, 25.0]):
+        for ref in ([1.5] if field == "cap" else [0.0, 50.0]):
             ax.axhline(ref, color=api.ORANGE, ls="--", lw=.9)
         ax.set_xticks(range(7), labels, fontsize=10)
         ax.set_ylabel(ylabel, fontsize=11)
@@ -103,7 +83,10 @@ def render():
             ax.text(b.get_x() + b.get_width() / 2, v, fmt.format(v), ha="center", va="bottom", fontsize=9)
     fig.suptitle("Metric 1 extension: per-TC merge (last bar = Mean)", fontsize=12, color=api.NAVY)
     fig.tight_layout()
-    api.save_chart(fig, "ubcc-metric1-extension-matrix")
+    if applications_only:
+        plt.close(fig)
+    else:
+        api.save_chart(fig, "ubcc-metric1-extension-matrix")
 
     palette = [api.BLUE, api.TEAL, "#9986A8"]
     fig, axes = plt.subplots(2, 1, figsize=(7, 5.1))
@@ -116,7 +99,7 @@ def render():
             per[tc] = statistics.mean(c["svc"] for c in sel)
             est[tc] = any("svc" in c["est"] for c in sel)
         total = statistics.mean(per.values())
-        labels = [f"TC{tc}" for tc in range(142, 148)] + ["Mean"]
+        labels = [f"APP{tc-141}" for tc in range(142, 148)] + ["Mean"]
         vals = [per[tc] for tc in range(142, 148)] + [total]
         flags = [est[tc] for tc in range(142, 148)] + [any(est.values())]
         bars = ax.bar(range(7), vals, color=[api.BLUE] * 6 + [api.ORANGE], width=.68)
@@ -131,19 +114,25 @@ def render():
         ax.set_title(f"P{pressure}", fontsize=12)
         ax.tick_params(axis="y", labelsize=11)
         ax.grid(axis="y", alpha=.18); ax.set_axisbelow(True)
-        ax.legend(loc="upper left", fontsize=10, frameon=False)
+        # Keep the legend outside the data area: APP2's label reaches the top.
+        ax.legend(loc="lower right", bbox_to_anchor=(1, 1.01),
+                  borderaxespad=0, fontsize=10, frameon=False)
         lo, hi = ax.get_ylim(); ax.set_ylim(lo, hi + (hi - lo) * .16)
         for b, v in zip(bars, vals):
             ax.text(b.get_x() + b.get_width() / 2, v, f"{v:.1f}", ha="center", va="bottom", fontsize=9)
     fig.suptitle("Metric 2 extension: service latency, per-TC merge (last bar = Mean)", fontsize=12, color=api.NAVY)
     fig.tight_layout(h_pad=1.5)
     api.save_chart(fig, "ubcc-tc142-147-applications")
+    if applications_only:
+        return
 
     pub = json.load(open(ROOT / "docs/design/performance_publication_data.json"))
     cases = [c for c in pub["metric2"]["cases"] if c["applicable"]]
     values = [c["naive_mean_ns"] / c["optimized_mean_ns"] for c in cases]
     fig, ax = plt.subplots(figsize=(7, 3.7))
-    ax.bar([c["case"] for c in cases], values, width=.5, color=api.BLUE)
+    names = {f"TC{tc}": f"LAT{tc-134}" for tc in range(135, 141)}
+    names["TC217"] = "LAT7"
+    ax.bar([names[c["case"]] for c in cases], values, width=.5, color=api.BLUE)
     ax.set_yscale("log")
     ax.axhline(1, color=api.GRAY, lw=.8)
     ax.axhline(1 / .9, color=api.TEAL, ls="--", label="10% reduction")
@@ -169,4 +158,7 @@ def render():
 
 
 if __name__ == "__main__":
-    render()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--applications-only", action="store_true",
+                        help="Render only D3 figure 4-3; leave other outputs unchanged.")
+    render(applications_only=parser.parse_args().applications_only)

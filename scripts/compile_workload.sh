@@ -12,6 +12,7 @@
 # (TESTCASES dict) to keep a single source of truth. Dual-socket TCs
 # (32-35,39) compile with -DNUM_SOCKETS=2; others with -DNUM_SOCKETS=1.
 set -euo pipefail
+[ -f /.dockerenv ] || { echo 'FATAL: Docker ubcc-dev:ubuntu20.04 required' >&2; exit 2; }
 
 if [ $# -lt 1 ]; then
     echo "usage: $0 <tc_id> [workload_dir]" >&2
@@ -56,6 +57,28 @@ fi
 cc="aarch64-linux-gnu-gcc"
 cflags="-static -O0 -g -DNUM_NODES=${NUM_NODES:-3} -DNUM_SOCKETS=${NUM_SOCKETS:-1} ${WORKLOAD_CFLAGS:-} -I${WL_DIR}"
 case "$TC_ID" in
+    241|242|243|244|245|246|247|248)
+        cflags="$cflags -O2 -march=armv8.1-a+lse"
+        ;;
+    254|256|257|258|259|260|261|262|263|264)
+        # Rounds, seed, instruction variant and domain are runtime argv. One
+        # immutable topology ELF serves short and formal sweeps alike.
+        cflags="$cflags -O2 -march=armv8.1-a+lse"
+        ;;
+    249|250|251|252|253|255)
+        case "$TC_ID" in
+            249|253) rounds_default=100000 ;;
+            *) rounds_default=5000 ;;
+        esac
+        rounds="${EP_SE_TEST_ROUNDS-$rounds_default}"
+        if [[ ! "$rounds" =~ ^[1-9][0-9]{0,6}$ ]] || (( rounds > 1000000 )); then
+            echo "ERROR: EP_SE_TEST_ROUNDS must be an integer in [1, 1000000]" >&2
+            exit 2
+        fi
+        cflags="$cflags -DSE_ROUNDS=$rounds"
+        ;;
+esac
+case "$TC_ID" in
     143)
         if [ "${EP_CPU_MODEL:-timing}" = "hybrid" ]; then
             cflags="$cflags -DE2E_TC143_HYBRID_SWITCH=1"
@@ -87,8 +110,17 @@ case "$TC_ID" in
     233) cflags="$cflags -DHA_EXT_SCENARIO=3" ;;
     234) cflags="$cflags -DHA_EXT_SCENARIO=4" ;;
     235) cflags="$cflags -DHA_EXT_SCENARIO=5" ;;
+    236) cflags="$cflags -DHA_EXT_SCENARIO=6" ;;
+    237) cflags="$cflags -DHA_EXT_SCENARIO=7" ;;
+    238) cflags="$cflags -DHA_EXT_SCENARIO=8" ;;
+    239) cflags="$cflags -DHA_EXT_SCENARIO=9" ;;
+    240) cflags="$cflags -DHA_EXT_SCENARIO=10" ;;
 esac
 echo "[compile_workload] tc=$TC_ID name=$TC_NAME sockets=$NUM_SOCKETS nodes=${NUM_NODES:-3}"
 echo "[compile_workload] $cc $cflags -o $OUT $SRC"
 $cc $cflags -o "$OUT" "$SRC"
+if (( TC_ID >= 241 && TC_ID <= 264 )); then
+    aarch64-linux-gnu-objdump -d "$OUT" > "$OUT.disasm"
+    sha256sum "$OUT" > "$OUT.sha256"
+fi
 echo "[compile_workload] -> $OUT"

@@ -19,7 +19,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 IMAGE = "ubcc-dev:ubuntu20.04"
-TCS = tuple(range(228, 236))
+TCS = tuple(range(228, 241))
 ARMS = ("ourcc", "ha-vi")
 
 
@@ -107,6 +107,11 @@ def metrics(log_dir, tc):
         234: (("queued_token_end_to_end", "[GUEST-TIMER]", "queued_token_end_to_end", "counter_ticks"),
               ("queued_token_store", "[GUEST-TIMER]", "queued_token_store", "counter_ticks")),
         235: (("catalog_kv_service", "[GUEST-TIMER]", "catalog_kv_service", "counter_ticks"),),
+        236: (("retained_shared_read", "[GUEST-TIMER]", "retained_shared_read_service", "counter_ticks"),),
+        237: (("retained_owner_write", "[GUEST-TIMER]", "retained_owner_write_service", "counter_ticks"),),
+        238: (("clean_sharer_supply", "[GUEST-TIMER]", "clean_sharer_supply_service", "counter_ticks"),),
+        239: (("permission_reuse_batch", "[GUEST-TIMER]", "permission_reuse_batch_service", "counter_ticks"),),
+        240: (("same_address_fanin", "[GUEST-TIMER]", "same_address_fanin_service", "counter_ticks"),),
     }
     output = {name: aggregate(log_dir, prefix, phase, field)
               for name, prefix, phase, field in registry[tc]}
@@ -255,7 +260,7 @@ def main():
         parser.error("--tc-list must be comma-separated integers")
     if not testcases or any(tc not in TCS for tc in testcases) or \
             len(set(testcases)) != len(testcases):
-        parser.error("--tc-list must be unique TC228-TC235 values")
+        parser.error("--tc-list must be unique TC228-TC240 values")
     expected_gate_identity = {
         "experiment_root": str(root),
         "l3_size": args.l3_size,

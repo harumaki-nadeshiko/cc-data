@@ -61,6 +61,11 @@ M3 = {
         "catalog_kv_end_to_end": ("timer", "catalog_kv_end_to_end", "max"),
         "catalog_kv_service": ("timer", "catalog_kv_service", "aggregate"),
     },
+    236: {"retained_shared_read": ("timer", "retained_shared_read_service", "aggregate")},
+    237: {"retained_owner_write": ("timer", "retained_owner_write_service", "aggregate")},
+    238: {"clean_sharer_supply": ("timer", "clean_sharer_supply_service", "aggregate")},
+    239: {"permission_reuse_batch": ("timer", "permission_reuse_batch_service", "aggregate")},
+    240: {"same_address_fanin": ("timer", "same_address_fanin_service", "aggregate")},
 }
 M3_PRIMARY = {
     228: {"remote_read": 1.0}, 229: {"ownership_handoff": 1.0},
@@ -69,6 +74,9 @@ M3_PRIMARY = {
     233: {"producer_consumer_service": 1.0},
     234: {"queued_token_end_to_end": 1.0},
     235: {"catalog_kv_end_to_end": 1.0},
+    236: {"retained_shared_read": 1.0}, 237: {"retained_owner_write": 1.0},
+    238: {"clean_sharer_supply": 1.0}, 239: {"permission_reuse_batch": 1.0},
+    240: {"same_address_fanin": 1.0},
 }
 M3_AGGREGATES = {
     "core_equal_weight": {(228, "remote_read"): 1 / 3,

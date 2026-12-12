@@ -310,6 +310,97 @@ int main(int argc, char **argv)
             emit_read_val(plane, 0, expected, actual, actual == expected);
             errors += actual != expected;
         }
+    } else if (HA_EXT_SCENARIO >= 6 && HA_EXT_SCENARIO <= 10) {
+        /* Microbenchmarks: preparation, barriers and validation are deliberately
+         * outside scored intervals. No arm-specific workload paths. */
+        const uint32_t base = 0xB00000u;
+        uint64_t ticks = 0;
+        int operations = 0;
+        const char *phase = HA_EXT_SCENARIO == 6 ? "retained_shared_read_service" :
+            HA_EXT_SCENARIO == 7 ? "retained_owner_write_service" :
+            HA_EXT_SCENARIO == 8 ? "clean_sharer_supply_service" :
+            HA_EXT_SCENARIO == 9 ? "permission_reuse_batch_service" :
+                                     "same_address_fanin_service";
+        if (plane == 0)
+            for (int line = 0; line < 16; ++line)
+                perf_store_complete_plane(0, 0, ext_line(base, line),
+                                          0xD6000000u | (uint32_t)line);
+        portable_barrier();
+#if L3_PRESSURE_TARGET_LINES > 0
+        errors += l3_prepare_pressure(node, socket, plane, L3_PRESSURE_BASE, 0);
+        portable_barrier();
+#endif
+        /* Re-establish intended resident state AFTER pressure. These tests
+         * isolate reuse, not eviction survival (which TC231 already covers). */
+        if (HA_EXT_SCENARIO == 6 || HA_EXT_SCENARIO == 9) {
+            PORTABLE_SERIAL_FOR_EACH_PLANE(plane, {
+                for (int line = 0; line < 16; ++line)
+                    errors += dsm_load_plane(0, 0, ext_line(base, line)) !=
+                        (0xD6000000u | (uint32_t)line);
+            });
+        }
+        const int home = (plane + 1) % PORTABLE_PLANES;
+        const uint32_t owned = ext_plane_base(base + 0x20000u, plane);
+        if (HA_EXT_SCENARIO == 7)
+            perf_store_complete_plane(home / NUM_SOCKETS, home % NUM_SOCKETS,
+                                      owned, 0);
+        portable_barrier();
+        for (int round = 0; round < 16; ++round) {
+            const uint32_t expected = 0xD6000000u | (uint32_t)round;
+            if (HA_EXT_SCENARIO == 7) {
+                const uint64_t start = read_counter_serialized();
+                for (int op = 0; op < 8; ++op)
+                    perf_store_complete_plane(home / NUM_SOCKETS,
+                        home % NUM_SOCKETS, owned, expected + (uint32_t)op);
+                ticks += read_counter_serialized() - start;
+                operations += 8;
+                const uint32_t actual = dsm_load_plane(
+                    home / NUM_SOCKETS, home % NUM_SOCKETS, owned);
+                emit_read_val(plane, home, expected + 7u, actual,
+                              actual == expected + 7u);
+                errors += actual != expected + 7u;
+            } else if (HA_EXT_SCENARIO == 6 || HA_EXT_SCENARIO == 9) {
+                PORTABLE_SERIAL_FOR_EACH_PLANE(plane, {
+                    uint32_t values[16];
+                    const int count = HA_EXT_SCENARIO == 6 ? 1 : 16;
+                    const uint64_t start = read_counter_serialized();
+                    for (int op = 0; op < count; ++op)
+                        values[op] = dsm_load_plane(0, 0, ext_line(base, op));
+                    ticks += read_counter_serialized() - start;
+                    operations += count;
+                    for (int op = 0; op < count; ++op) {
+                        const uint32_t want = 0xD6000000u | (uint32_t)op;
+                        emit_read_val(plane, 0, want, values[op], values[op] == want);
+                        errors += values[op] != want;
+                    }
+                });
+            } else {
+                const uint32_t offset = ext_line(base, round);
+                if (HA_EXT_SCENARIO == 10 && plane == 0)
+                    perf_store_complete_plane(0, 0, base, expected);
+                /* First consumer downgrades the producer before the measured
+                 * later-reader phase. Do not claim direct forwarding: the
+                 * campaign disables it; traces decide the actual supplier. */
+                if (HA_EXT_SCENARIO == 8 && plane == 1)
+                    errors += dsm_load_plane(0, 0, offset) != expected;
+                portable_barrier();
+                for (int turn = 0; turn < (HA_EXT_SCENARIO == 8 ? PORTABLE_PLANES : 1); ++turn) {
+                    if ((HA_EXT_SCENARIO == 8 && plane >= 2 && plane == turn) ||
+                        (HA_EXT_SCENARIO == 10 && plane != 0)) {
+                        const uint64_t start = read_counter_serialized();
+                        const uint32_t actual = dsm_load_plane(
+                            0, 0, HA_EXT_SCENARIO == 8 ? offset : base);
+                        ticks += read_counter_serialized() - start;
+                        operations++;
+                        emit_read_val(plane, 0, expected, actual, actual == expected);
+                        errors += actual != expected;
+                    }
+                    portable_barrier();
+                }
+            }
+            portable_barrier();
+        }
+        if (operations) emit_guest_timer(plane, phase, operations, ticks);
     } else {
         errors++;
     }

@@ -155,6 +155,7 @@ class BackstoreHostH64
     // Retry metadata probes only from the outer event loop. A synchronous
     // RetryableBusy callback must never recursively resubmit the same read.
     void pumpRetries();
+    std::string snapshotPending() const;
 
   private:
     static constexpr int kMaxSlots = 128;
