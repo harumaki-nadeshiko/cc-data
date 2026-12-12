@@ -1,0 +1,14 @@
+{
+  "mode": "Tigon-HWDSM",
+  "protocol": "TwoPLPasha",
+  "concurrency_control": "2PL/NO_WAIT",
+  "enable_phantom_detection": true,
+  "migration_policy": "Clock",
+  "when_to_move_out": "OnDemand",
+  "use_cxl_transport": true,
+  "enable_scc": false,
+  "scc_mechanism": "NoOP",
+  "segment_bytes": 134217728,
+  "supported_pilot_nodes": [1, 2],
+  "formal_roi": false
+}

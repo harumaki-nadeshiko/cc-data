@@ -1,0 +1,8 @@
+{
+  "mode": "HWcc-SWcc-fidelity-reference",
+  "status": "BLOCKED_NOT_IMPLEMENTED",
+  "separate_from_hwdsm": true,
+  "required": ["distinct coherent metadata and noncoherent data regions", "explicit SWcc visibility and invalidation semantics", "independent validation"],
+  "forbidden_substitute": "dsm_flush/cache-thrashing",
+  "run_command": null
+}

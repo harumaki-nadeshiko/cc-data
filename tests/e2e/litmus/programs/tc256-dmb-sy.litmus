@@ -1,0 +1,7 @@
+AArch64 Phase1_MP_dmb_sy
+{ x=0; y=0; 0:X2=x; 0:X3=y; 0:X4=1; 1:X2=x; 1:X3=y; }
+P0          | P1          ;
+STR X4,[X2] | LDR X0,[X3] ;
+DMB SY      | DMB SY      ;
+STR X4,[X3] | LDR X1,[X2] ;
+exists (1:X0=1 /\ 1:X1=0)
